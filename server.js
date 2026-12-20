@@ -1,6 +1,6 @@
 const express = require('express');
 const session = require('express-session');
-const Database = require('better-sqlite3');
+const { Pool } = require('pg');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const path = require('path');
@@ -8,69 +8,379 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'change-this-password';
-const db = new Database(process.env.DB_PATH || path.join(__dirname, 'sigma-mafia.sqlite'));
-db.pragma('journal_mode = WAL');
-db.exec(`
-CREATE TABLE IF NOT EXISTS rounds (
- id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE IF NOT EXISTS players (
- id INTEGER PRIMARY KEY AUTOINCREMENT, round_id INTEGER NOT NULL, name TEXT NOT NULL, is_mafia INTEGER NOT NULL DEFAULT 0,
- FOREIGN KEY(round_id) REFERENCES rounds(id)
-);
-CREATE TABLE IF NOT EXISTS tokens (
- id INTEGER PRIMARY KEY AUTOINCREMENT, round_id INTEGER NOT NULL, token TEXT NOT NULL UNIQUE, used INTEGER NOT NULL DEFAULT 0,
- FOREIGN KEY(round_id) REFERENCES rounds(id)
-);
-CREATE TABLE IF NOT EXISTS votes (
- id INTEGER PRIMARY KEY AUTOINCREMENT, round_id INTEGER NOT NULL, token_id INTEGER NOT NULL UNIQUE, picks TEXT NOT NULL, correct INTEGER NOT NULL,
- FOREIGN KEY(round_id) REFERENCES rounds(id), FOREIGN KEY(token_id) REFERENCES tokens(id)
-);
-`);
+
+if (!process.env.DATABASE_URL) {
+  console.error('DATABASE_URL is missing');
+  process.exit(1);
+}
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false }
+});
+
+async function initDB() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS rounds (
+      id SERIAL PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS players (
+      id SERIAL PRIMARY KEY,
+      round_id INTEGER NOT NULL REFERENCES rounds(id),
+      name TEXT NOT NULL,
+      is_mafia INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS tokens (
+      id SERIAL PRIMARY KEY,
+      round_id INTEGER NOT NULL REFERENCES rounds(id),
+      token TEXT NOT NULL UNIQUE,
+      used INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS votes (
+      id SERIAL PRIMARY KEY,
+      round_id INTEGER NOT NULL REFERENCES rounds(id),
+      token_id INTEGER NOT NULL UNIQUE REFERENCES tokens(id),
+      picks TEXT NOT NULL,
+      correct INTEGER NOT NULL
+    );
+  `);
+}
+
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, 'public')));
-app.use(session({ secret: process.env.SESSION_SECRET || 'development-session-secret-change-me', resave: false, saveUninitialized: false, cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' } }));
-const admin = (req,res,next) => req.session.admin ? next() : res.redirect('/admin/login');
-const currentRound = () => db.prepare("SELECT * FROM rounds ORDER BY id DESC LIMIT 1").get();
-const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-app.get('/', (req,res) => { const r=currentRound(); res.render('home',{round:r}); });
-app.get('/admin/login',(req,res)=>res.render('login',{error:null}));
-app.post('/admin/login',(req,res)=>{ if(req.body.password===ADMIN_PASSWORD){req.session.admin=true;return res.redirect('/admin');} res.render('login',{error:'كلمة المرور غير صحيحة'}); });
-app.post('/admin/logout',admin,(req,res)=>req.session.destroy(()=>res.redirect('/')));
-app.get('/admin',admin, async (req,res)=>{
- const r=currentRound(); let players=[],tokens=[],stats=null,qr=[];
- if(r){ players=db.prepare('SELECT * FROM players WHERE round_id=? ORDER BY id').all(r.id); tokens=db.prepare('SELECT * FROM tokens WHERE round_id=? ORDER BY id').all(r.id); const votes=db.prepare('SELECT correct, COUNT(*) n FROM votes WHERE round_id=? GROUP BY correct').all(r.id); stats={total:db.prepare('SELECT COUNT(*) n FROM votes WHERE round_id=?').get(r.id).n, full:0, two:0}; votes.forEach(v=>{if(v.correct===3)stats.full=v.n;if(v.correct===2)stats.two=v.n;});
- const base=(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`).replace(/\/$/,'');
- qr=await Promise.all(tokens.map(async t=>({token:t.token,used:t.used,data:await QRCode.toDataURL(`${base}/vote/${t.token}`,{width:180,margin:1})})));
- }
- res.render('admin',{round:r,players,tokens,qr,stats});
+
+app.use(session({
+  secret: process.env.SESSION_SECRET || 'development-session-secret-change-me',
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production'
+  }
+}));
+
+const admin = (req, res, next) =>
+  req.session.admin ? next() : res.redirect('/admin/login');
+
+const currentRound = async () => {
+  const result = await pool.query(
+    'SELECT * FROM rounds ORDER BY id DESC LIMIT 1'
+  );
+  return result.rows[0] || null;
+};
+
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])
+);
+
+app.get('/', async (req, res) => {
+  const r = await currentRound();
+  res.render('home', { round: r });
 });
-app.post('/admin/round',admin,(req,res)=>{
- const names=(req.body.names||'').split('\n').map(x=>x.trim()).filter(Boolean);
- const mafia=String(req.body.mafia||'').split(',').filter(Boolean).map(Number);
- const tokenCount=Math.max(1,Math.min(300,Number(req.body.tokenCount)||50));
- if(names.length!==14 || new Set(names.map(x=>x.toLowerCase())).size!==14) return res.status(400).send('يجب إدخال 14 اسماً مختلفاً بالضبط. ارجع للوحة الإدارة.');
- if(mafia.length!==3 || new Set(mafia).size!==3 || mafia.some(i=>i<0||i>=14)) return res.status(400).send('اختَر ثلاثة مافيا بالضبط. ارجع للوحة الإدارة.');
- const create=db.transaction(()=>{db.prepare("UPDATE rounds SET status='closed' WHERE status='open'").run(); const info=db.prepare('INSERT INTO rounds(status) VALUES (?)').run('open');const id=info.lastInsertRowid;const ins=db.prepare('INSERT INTO players(round_id,name,is_mafia) VALUES (?,?,?)');names.forEach((n,i)=>ins.run(id,n,mafia.includes(i)?1:0));const it=db.prepare('INSERT INTO tokens(round_id,token) VALUES (?,?)');for(let i=0;i<tokenCount;i++)it.run(id,crypto.randomBytes(18).toString('hex'));});
- create();res.redirect('/admin');
+
+app.get('/admin/login', (req, res) =>
+  res.render('login', { error: null })
+);
+
+app.post('/admin/login', (req, res) => {
+  if (req.body.password === ADMIN_PASSWORD) {
+    req.session.admin = true;
+    return res.redirect('/admin');
+  }
+  res.render('login', { error: 'كلمة المرور غير صحيحة' });
 });
-app.post('/admin/close',admin,(req,res)=>{const r=currentRound();if(r)db.prepare("UPDATE rounds SET status='closed' WHERE id=?").run(r.id);res.redirect('/admin');});
-app.post('/admin/reveal',admin,(req,res)=>{const r=currentRound();if(r)db.prepare("UPDATE rounds SET status='revealed' WHERE id=?").run(r.id);res.redirect('/admin');});
-app.get('/vote/:token',(req,res)=>{
- const t=db.prepare('SELECT * FROM tokens WHERE token=?').get(req.params.token);if(!t)return res.status(404).render('message',{title:'رمز غير صالح',message:'تأكد من رمز المشاركة.'});
- const r=db.prepare('SELECT * FROM rounds WHERE id=?').get(t.round_id);if(t.used)return res.render('message',{title:'تم استخدام الرمز',message:'هذا الرمز صوّت مسبقاً ولا يمكن استخدامه مرة ثانية.'});if(r.status!=='open')return res.render('message',{title:'التصويت مغلق',message:'التصويت لهذه الجولة غير متاح حالياً.'});
- const players=db.prepare('SELECT id,name FROM players WHERE round_id=? ORDER BY id').all(r.id);res.render('vote',{players,token:t.token});
+
+app.post('/admin/logout', admin, (req, res) =>
+  req.session.destroy(() => res.redirect('/'))
+);
+
+app.get('/admin', admin, async (req, res) => {
+  const r = await currentRound();
+  let players = [], tokens = [], stats = null, qr = [];
+
+  if (r) {
+    const p = await pool.query(
+      'SELECT * FROM players WHERE round_id=$1 ORDER BY id', [r.id]
+    );
+    players = p.rows;
+
+    const t = await pool.query(
+      'SELECT * FROM tokens WHERE round_id=$1 ORDER BY id', [r.id]
+    );
+    tokens = t.rows;
+
+    const v = await pool.query(
+      'SELECT correct, COUNT(*)::int AS n FROM votes WHERE round_id=$1 GROUP BY correct',
+      [r.id]
+    );
+
+    const total = await pool.query(
+      'SELECT COUNT(*)::int AS n FROM votes WHERE round_id=$1', [r.id]
+    );
+
+    stats = { total: total.rows[0].n, full: 0, two: 0 };
+
+    v.rows.forEach(vote => {
+      if (vote.correct === 3) stats.full = vote.n;
+      if (vote.correct === 2) stats.two = vote.n;
+    });
+
+    const base = (process.env.BASE_URL ||
+      `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+
+    qr = await Promise.all(tokens.map(async t => ({
+      token: t.token,
+      used: t.used,
+      data: await QRCode.toDataURL(
+        `${base}/vote/${t.token}`, { width: 180, margin: 1 }
+      )
+    })));
+  }
+
+  res.render('admin', { round: r, players, tokens, qr, stats });
 });
-app.post('/vote/:token',(req,res)=>{
- const t=db.prepare('SELECT * FROM tokens WHERE token=?').get(req.params.token);if(!t||t.used)return res.status(400).render('message',{title:'تعذر التصويت',message:'الرمز غير صالح أو مستخدم مسبقاً.'});
- const r=db.prepare('SELECT * FROM rounds WHERE id=?').get(t.round_id);if(!r||r.status!=='open')return res.render('message',{title:'التصويت مغلق',message:'انتهت فترة التصويت.'});
- let picks=[req.body.p1,req.body.p2,req.body.p3].map(Number);if(picks.some(x=>!Number.isInteger(x))||new Set(picks).size!==3)return res.status(400).render('message',{title:'اختيار غير مكتمل',message:'اختَر ثلاثة أسماء مختلفة بالضبط.'});
- const valid=db.prepare(`SELECT id,is_mafia FROM players WHERE round_id=? AND id IN (?,?,?)`).all(r.id,...picks);if(valid.length!==3)return res.status(400).render('message',{title:'اختيار غير صالح',message:'حدّث الصفحة وحاول مرة ثانية.'});
- const correct=valid.filter(p=>p.is_mafia).length;
- const save=db.transaction(()=>{db.prepare('INSERT INTO votes(round_id,token_id,picks,correct) VALUES (?,?,?,?)').run(r.id,t.id,JSON.stringify(picks),correct);db.prepare('UPDATE tokens SET used=1 WHERE id=?').run(t.id);});save();
- const message=correct===3?'مبروك! عرفت المافيا الثلاثة وتستحق جائزة 5 دنانير.':correct===2?'مبروك! عرفت اثنين من المافيا وتستحق كوب سحلب مجاني.':'يعطيك العافية على المشاركة!';res.render('message',{title:'تم تسجيل تصويتك',message});
+
+app.post('/admin/round', admin, async (req, res) => {
+  const names = (req.body.names || '').split('\n')
+    .map(x => x.trim()).filter(Boolean);
+
+  const mafia = String(req.body.mafia || '')
+    .split(',').filter(Boolean).map(Number);
+
+  const tokenCount = Math.max(
+    1, Math.min(300, Number(req.body.tokenCount) || 50)
+  );
+
+  if (names.length !== 14 ||
+      new Set(names.map(x => x.toLowerCase())).size !== 14) {
+    return res.status(400).send(
+      'يجب إدخال 14 اسماً مختلفاً بالضبط. ارجع للوحة الإدارة.'
+    );
+  }
+
+  if (mafia.length !== 3 ||
+      new Set(mafia).size !== 3 ||
+      mafia.some(i => i < 0 || i >= 14)) {
+    return res.status(400).send(
+      'اختَر ثلاثة مافيا بالضبط. ارجع للوحة الإدارة.'
+    );
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    await client.query(
+      "UPDATE rounds SET status='closed' WHERE status='open'"
+    );
+
+    const info = await client.query(
+      "INSERT INTO rounds(status) VALUES ('open') RETURNING id"
+    );
+
+    const id = info.rows[0].id;
+
+    for (let i = 0; i < names.length; i++) {
+      await client.query(
+        'INSERT INTO players(round_id,name,is_mafia) VALUES ($1,$2,$3)',
+        [id, names[i], mafia.includes(i) ? 1 : 0]
+      );
+    }
+
+    for (let i = 0; i < tokenCount; i++) {
+      await client.query(
+        'INSERT INTO tokens(round_id,token) VALUES ($1,$2)',
+        [id, crypto.randomBytes(18).toString('hex')]
+      );
+    }
+
+    await client.query('COMMIT');
+    res.redirect('/admin');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 });
-app.get('/results',admin,(req,res)=>{const r=currentRound();if(!r)return res.render('message',{title:'لا توجد جولة',message:'أنشئ جولة أولاً.'});const players=db.prepare('SELECT name,is_mafia FROM players WHERE round_id=?').all(r.id);const votes=db.prepare('SELECT correct,COUNT(*) n FROM votes WHERE round_id=? GROUP BY correct').all(r.id);res.render('results',{round:r,players,votes});});
-app.listen(PORT,()=>console.log(`SIGMA MAFIA listening on ${PORT}`));
+
+app.post('/admin/close', admin, async (req, res) => {
+  const r = await currentRound();
+  if (r) {
+    await pool.query(
+      "UPDATE rounds SET status='closed' WHERE id=$1", [r.id]
+    );
+  }
+  res.redirect('/admin');
+});
+
+app.post('/admin/reveal', admin, async (req, res) => {
+  const r = await currentRound();
+  if (r) {
+    await pool.query(
+      "UPDATE rounds SET status='revealed' WHERE id=$1", [r.id]
+    );
+  }
+  res.redirect('/admin');
+});
+
+app.get('/vote/:token', async (req, res) => {
+  const result = await pool.query(
+    'SELECT * FROM tokens WHERE token=$1', [req.params.token]
+  );
+  const t = result.rows[0];
+
+  if (!t) return res.status(404).render('message', {
+    title: 'رمز غير صالح', message: 'تأكد من رمز المشاركة.'
+  });
+
+  const roundResult = await pool.query(
+    'SELECT * FROM rounds WHERE id=$1', [t.round_id]
+  );
+  const r = roundResult.rows[0];
+
+  if (t.used) return res.render('message', {
+    title: 'تم استخدام الرمز',
+    message: 'هذا الرمز صوّت مسبقاً ولا يمكن استخدامه مرة ثانية.'
+  });
+
+  if (!r || r.status !== 'open') return res.render('message', {
+    title: 'التصويت مغلق',
+    message: 'التصويت لهذه الجولة غير متاح حالياً.'
+  });
+
+  const resultPlayers = await pool.query(
+    'SELECT id,name FROM players WHERE round_id=$1 ORDER BY id',
+    [r.id]
+  );
+
+  res.render('vote', { players: resultPlayers.rows, token: t.token });
+});
+
+app.post('/vote/:token', async (req, res) => {
+  const result = await pool.query(
+    'SELECT * FROM tokens WHERE token=$1', [req.params.token]
+  );
+  const t = result.rows[0];
+
+  if (!t || t.used) return res.status(400).render('message', {
+    title: 'تعذر التصويت',
+    message: 'الرمز غير صالح أو مستخدم مسبقاً.'
+  });
+
+  const roundResult = await pool.query(
+    'SELECT * FROM rounds WHERE id=$1', [t.round_id]
+  );
+  const r = roundResult.rows[0];
+
+  if (!r || r.status !== 'open') return res.render('message', {
+    title: 'التصويت مغلق', message: 'انتهت فترة التصويت.'
+  });
+
+  const picks = [req.body.p1, req.body.p2, req.body.p3].map(Number);
+
+  if (picks.some(x => !Number.isInteger(x)) ||
+      new Set(picks).size !== 3) {
+    return res.status(400).render('message', {
+      title: 'اختيار غير مكتمل',
+      message: 'اختَر ثلاثة أسماء مختلفة بالضبط.'
+    });
+  }
+
+  const valid = await pool.query(
+    'SELECT id,is_mafia FROM players WHERE round_id=$1 AND id=ANY($2::int[])',
+    [r.id, picks]
+  );
+
+  if (valid.rows.length !== 3) return res.status(400).render('message', {
+    title: 'اختيار غير صالح',
+    message: 'حدّث الصفحة وحاول مرة ثانية.'
+  });
+
+  const correct = valid.rows.filter(p => p.is_mafia === 1).length;
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const locked = await client.query(
+      'SELECT used FROM tokens WHERE id=$1 FOR UPDATE', [t.id]
+    );
+
+    if (!locked.rows[0] || locked.rows[0].used) {
+      await client.query('ROLLBACK');
+      return res.status(400).render('message', {
+        title: 'تم استخدام الرمز',
+        message: 'هذا الرمز صوّت مسبقاً.'
+      });
+    }
+
+    await client.query(
+      'INSERT INTO votes(round_id,token_id,picks,correct) VALUES ($1,$2,$3,$4)',
+      [r.id, t.id, JSON.stringify(picks), correct]
+    );
+
+    await client.query(
+      'UPDATE tokens SET used=1 WHERE id=$1', [t.id]
+    );
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  const message = correct === 3
+    ? 'مبروك! عرفت المافيا الثلاثة وتستحق جائزة 5 دنانير.'
+    : correct === 2
+      ? 'مبروك! عرفت اثنين من المافيا وتستحق كوب سحلب مجاني.'
+      : 'يعطيك العافية على المشاركة!';
+
+  res.render('message', { title: 'تم تسجيل تصويتك', message });
+});
+
+app.get('/results', admin, async (req, res) => {
+  const r = await currentRound();
+
+  if (!r) return res.render('message', {
+    title: 'لا توجد جولة', message: 'أنشئ جولة أولاً.'
+  });
+
+  const players = await pool.query(
+    'SELECT name,is_mafia FROM players WHERE round_id=$1', [r.id]
+  );
+
+  const votes = await pool.query(
+    'SELECT correct,COUNT(*)::int AS n FROM votes WHERE round_id=$1 GROUP BY correct',
+    [r.id]
+  );
+
+  res.render('results', {
+    round: r, players: players.rows, votes: votes.rows
+  });
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).send('حدث خطأ في الخادم. راجع سجل التشغيل.');
+});
+
+async function start() {
+  await initDB();
+  app.listen(PORT, () =>
+    console.log(`SIGMA MAFIA listening on ${PORT}`)
+  );
+}
+
+start().catch(error => {
+  console.error('Database startup failed:', error);
+  process.exit(1);
+});
