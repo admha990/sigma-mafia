@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مسابقات بيس ٢١ - SIGMA</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.pes-hero{text-align:center;padding:24px 12px;border:1px solid #806333;border-radius:18px;background:linear-gradient(145deg,#211c13,#101010);margin:20px 0}
+.pes-ball{font-size:48px}
+.pes-hero h2{color:#e5c477}
+.pes-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
+.pes-option{display:block;text-align:center;padding:18px 8px;border:1px solid #806333;border-radius:14px;background:#17130d;cursor:pointer}
+.pes-option:has(input:checked){border-color:#e5c477;box-shadow:0 0 14px #c69b4d44}
+.pes-option input{accent-color:#c9a34a}
+.pes-option strong{display:block;color:#e5c477;font-size:28px}
+.pes-option small{color:#bbb}
+.pes-input{width:100%;box-sizing:border-box;margin:10px 0 18px;padding:13px;border:1px solid #806333;border-radius:10px;background:#111;color:#fff;font:inherit}
+.pes-qr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}
+.pes-qr-card{text-align:center;padding:12px;border:1px solid #574629;border-radius:12px;background:#17130d;overflow-wrap:anywhere}
+.pes-qr-card img{display:block;width:145px;max-width:100%;margin:10px auto;background:white;padding:6px;border-radius:8px}
+.pes-qr-card strong{color:#e5c477}
+.pes-status{display:inline-block;padding:5px 10px;border-radius:20px;background:#302516;color:#e5c477;font-size:13px}
+.pes-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+@media print{header,form,.sigma-page-navigation,.no-print{display:none!important}.pes-qr-card{break-inside:avoid;border:1px solid #999}}
+
+.pes-groups-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:18px}
+.pes-group-card{background:#17130d;border:1px solid #806333;border-radius:14px;padding:16px}
+.pes-group-card h3{color:#e5c477;text-align:center;border-bottom:1px solid #574629;padding-bottom:10px}
+.pes-group-card h4{color:#d7b65e;margin-top:18px}
+.pes-match{display:grid;grid-template-columns:1fr auto 1fr;gap:7px;align-items:center;padding:9px 0;border-bottom:1px solid #3b3020;text-align:center;font-size:13px}
+.pes-match strong{grid-column:1/-1;color:#e5c477}
+.pes-table-wrap{overflow-x:auto;margin:12px 0}
+.pes-standings{width:100%;border-collapse:collapse;min-width:650px;font-size:12px;text-align:center}
+.pes-standings th,.pes-standings td{padding:9px 6px;border-bottom:1px solid #574629}
+.pes-standings th{color:#e5c477;background:#211c13}
+.pes-standings td{color:#eee}
+.pes-points{color:#e5c477;font-size:15px}
+
+
+.pes-result-form{grid-column:1/-1;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.pes-result-form input{width:58px;min-height:38px;text-align:center;background:#100e0a;color:#fff;border:1px solid #806333;border-radius:8px;font-size:16px}
+.pes-result-form button{min-height:38px;padding:7px 14px;border:1px solid #d7b65e;border-radius:8px;background:#806333;color:#fff;font-weight:700;cursor:pointer}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+<a class="sigma-home-link" href="/admin"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA"></a>
+<a class="button secondary" href="/admin">رجوع</a>
+</header>
+<section class="pes-hero">
+<div class="pes-ball">⚽🏆</div>
+<h2>مسابقات بيس ٢١</h2>
+<p>بطولات PlayStation 4 — طريقك نحو الكأس</p>
+<span class="pes-status">نظام البطولات SIGMA</span>
+</section>
+<section class="panel">
+<h3>⚽ إنشاء بطولة جديدة</h3>
+<form method="post" action="/admin/pes21/create">
+<label for="title">اسم البطولة</label>
+<input class="pes-input" id="title" name="title" maxlength="100" required value="بطولة SIGMA بيس ٢١">
+<h3>👥 عدد اللاعبين</h3>
+<div class="pes-options">
+<label class="pes-option"><input type="radio" name="playerCount" value="16" checked><strong>16</strong><small>لاعباً — 4 مجموعات</small></label>
+<label class="pes-option"><input type="radio" name="playerCount" value="20"><strong>20</strong><small>لاعباً — 4 مجموعات</small></label>
+</div>
+<p class="hint">سيتم تجهيز رمز QR خاص لكل مقعد، ويُستخدم مرة واحدة فقط.</p>
+<button type="submit">🏆 إنشاء البطولة وتجهيز رموز QR</button>
+</form>
+</section>
+
+<% if (tournament && tournament.status !== 'registration') { %>
+<section class="panel pes-groups-section">
+  <h2>🏆 مجموعات البطولة</h2>
+  <div class="pes-groups-grid">
+    <% groups.forEach(group => { %>
+      <div class="pes-group-card">
+        <h3>المجموعة <%= ['أ','ب','ج','د'][group.number - 1] %></h3>
+        <% group.players.forEach(player => { %>
+          <p>⚽ <strong><%= player.player_name %></strong></p>
+        <% }) %>
+        <h4>📊 ترتيب المجموعة</h4>
+<div class="pes-table-wrap">
+<table class="pes-standings">
+<thead><tr>
+<th>#</th><th>اللاعب</th><th>لعب</th><th>فاز</th><th>تعادل</th><th>خسر</th><th>له</th><th>عليه</th><th>الفارق</th><th>النقاط</th>
+</tr></thead>
+<tbody>
+<% (group.standings || []).forEach((player, index) => { %>
+<tr>
+<td><%= index + 1 %></td>
+<td><strong><%= player.player_name %></strong></td>
+<td><%= player.played %></td>
+<td><%= player.wins %></td>
+<td><%= player.draws %></td>
+<td><%= player.losses %></td>
+<td><%= player.goalsFor %></td>
+<td><%= player.goalsAgainst %></td>
+<td><%= player.goalDifference %></td>
+<td><strong class="pes-points"><%= player.points %></strong></td>
+</tr>
+<% }) %>
+</tbody></table></div>
+<h4>مباريات المجموعة</h4>
+        <% groupMatches.filter(match => Number(match.group_number) === group.number).forEach(match => { %>
+            <div class="pes-match">
+              <span><%= match.home_name %></span>
+              <b>ضد</b>
+              <span><%= match.away_name %></span>
+              <strong><%= match.status === 'completed' ? match.home_score + ' - ' + match.away_score : 'لم تُلعب بعد' %></strong>
+              <form class="pes-result-form no-print" method="post" action="/admin/pes21/match/<%= match.id %>/result">
+                <input type="number" name="homeScore" min="0" max="99" required placeholder="0" value="<%= match.status === 'completed' ? match.home_score : '' %>">
+                <b>:</b>
+                <input type="number" name="awayScore" min="0" max="99" required placeholder="0" value="<%= match.status === 'completed' ? match.away_score : '' %>">
+                <button type="submit">حفظ النتيجة</button>
+              </form>
+            </div>
+          <% }) %>
+      </div>
+    <% }) %>
+  </div>
+</section>
+<% } %>
+
+<% if (tournament && tournament.status === 'groups' && groupMatches.length > 0 && groupMatches.every(match => match.status === 'completed')) { %>
+<section class="panel no-print">
+  <h2>🏆 الانتقال إلى الأدوار الإقصائية</h2>
+  <p>اكتملت جميع مباريات المجموعات. يمكنك الآن تأهيل الأول والثاني من كل مجموعة.</p>
+  <form method="post" action="/admin/pes21/<%= tournament.id %>/quarterfinals">
+    <button type="submit">⚽ إنشاء مباريات ربع النهائي</button>
+  </form>
+</section>
+<% } %>
+
+<% if (tournament) { %>
+<section class="panel">
+<h3><%= tournament.title %></h3>
+<p>رقم البطولة: #<%= tournament.id %></p>
+<p>عدد المقاعد: <%= tournament.player_count %></p>
+<p>المسجلون: <strong><%= registeredCount %></strong> من <%= tournament.player_count %></p>
+<p class="pes-status"><%= tournament.status === 'registration' ? 'التسجيل مفتوح' : tournament.status %></p>
+<p><a href="/pes21/tournament/<%= tournament.id %>" target="_blank" rel="noopener">👥 مشاهدة البطولة للمشاركين ومشاركة الرابط</a></p>
+
+<div class="pes-actions no-print">
+<button type="button" class="secondary" onclick="window.print()">🖨️ طباعة رموز QR</button>
+</div>
+<h3>📲 رموز دعوة اللاعبين</h3>
+<p class="hint">كل لاعب يحصل على رمز خاص، وبعد التسجيل لا يمكن استخدامه مرة ثانية.</p>
+<%
+const pendingQR = qr.filter(item => !item.player_name);
+%>
+<div class="game-summary" style="text-align:center">
+<h3>📲 إرسال دعوات اللاعبين</h3>
+<p>الأكواد المتبقية للإرسال:</p>
+<strong id="pes-qr-counter" style="font-size:28px;color:#e5c477"><%= pendingQR.length %></strong>
+<span> / <%= tournament.player_count %></span>
+<div id="pes-qr-list" class="pes-qr-grid" style="margin-top:15px">
+<% pendingQR.forEach((item,index) => { %>
+<div class="pes-qr-card" data-qr-index="<%= index %>" data-player-number="<%= item.player_number %>">
+<strong>المقعد رقم <%= item.player_number %></strong>
+<img src="<%= item.qr_data %>" alt="QR المقعد <%= item.player_number %>">
+<span class="pes-status">بانتظار الإرسال</span>
+<a class="button" style="display:block;margin:12px 0"
+href="https://wa.me/?text=<%= encodeURIComponent('دعوة التسجيل في بطولة بيس ٢١: ' + item.register_url) %>"
+target="_blank" rel="noopener">📲 مشاركة عبر واتساب</a>
+<button type="button" class="secondary" onclick="nextPesQR()">تم الإرسال – التالي</button>
+</div>
+<% }) %>
+</div>
+<p id="pes-qr-done" style="display:none;color:#e5c477">🏆 تم إرسال جميع الدعوات!</p>
+</div>
+<script>
+(function(){
+ const key = 'pes21-qr-last-sent-<%= tournament.id %>';
+ let lastSent = Number(sessionStorage.getItem(key) || 0);
+ let cards = Array.from(document.querySelectorAll('#pes-qr-list .pes-qr-card'))
+   .filter(card => Number(card.dataset.playerNumber) > lastSent);
+ window.nextPesQR = function(){
+   if (!cards.length) return;
+   lastSent = Number(cards[0].dataset.playerNumber);
+   sessionStorage.setItem(key, String(lastSent));
+   cards.shift();
+   show();
+ };
+ function show(){
+   document.querySelectorAll('#pes-qr-list .pes-qr-card').forEach(card => card.style.display = 'none');
+   if (cards.length) cards[0].style.display = 'block';
+   document.getElementById('pes-qr-counter').textContent = cards.length;
+   document.getElementById('pes-qr-done').style.display = cards.length ? 'none' : 'block';
+ }
+ show();
+})();
+</script>
+<% if (registeredCount === Number(tournament.player_count)) { %>
+<div class="game-summary">
+<h3>اكتمل عدد اللاعبين</h3>
+<p>جميع المقاعد أصبحت محجوزة. يمكن الآن إجراء القرعة العشوائية للمجموعات.</p>
+<form method="post" action="/admin/pes21/<%= tournament.id %>/draw">
+<button type="submit">🎲 سحب المجموعات عشوائياً</button>
+</form>
+</div>
+<% } %>
+</section>
+<% } %>
+
+<% if (tournament && knockoutMatches.length > 0) { %>
+<section class="panel">
+  <h2>🏆 الأدوار الإقصائية</h2>
+  <div class="pes-groups-grid">
+    <% knockoutMatches.forEach(match => { %>
+      <div class="pes-group-card">
+        <h3>
+          <%= match.stage === 'quarterfinal' ? 'ربع النهائي' : match.stage === 'semifinal' ? 'نصف النهائي' : 'النهائي' %>
+          - المباراة <%= match.match_order %>
+        </h3>
+        <div class="pes-match">
+          <strong><%= match.home_name %></strong>
+          <b>ضد</b>
+          <strong><%= match.away_name %></strong>
+          <strong>
+            <%= match.status === 'completed'
+              ? match.home_score + ' - ' + match.away_score
+              : 'لم تُلعب بعد' %>
+          </strong>
+        </div>
+
+        <% if (match.status !== 'completed') { %>
+        <form class="pes-result-form no-print" method="post" action="/admin/pes21/match/<%= match.id %>/result">
+          <input type="number" name="homeScore" min="0" max="99" required placeholder="نتيجة <%= match.home_name %>">
+          <b>:</b>
+          <input type="number" name="awayScore" min="0" max="99" required placeholder="نتيجة <%= match.away_name %>">
+
+          <label style="width:100%;text-align:center;color:#e5c477">
+            إذا تعادلتم، اختر الفائز بعد ركلات الترجيح:
+          </label>
+          <select name="winnerPlayerId" style="width:100%;padding:10px;background:#100e0a;color:#fff;border:1px solid #806333;border-radius:8px">
+            <option value="">اختر الفائز عند التعادل فقط</option>
+            <option value="<%= match.home_player_id %>"><%= match.home_name %></option>
+            <option value="<%= match.away_player_id %>"><%= match.away_name %></option>
+          </select>
+
+          <button type="submit">حفظ النتيجة</button>
+        </form>
+        <% } %>
+      </div>
+    <% }) %>
+  </div>
+</section>
+<% } %>
+
+</main>
+</body>
+</html>

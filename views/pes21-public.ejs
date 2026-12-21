@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title><%= tournament.title %> - SIGMA</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.pes-public{max-width:1100px;margin:25px auto;padding:16px;color:#eee}
+.pes-hero{padding:28px 18px;text-align:center;background:linear-gradient(135deg,#211b10,#111);border:1px solid #b99a52;border-radius:18px}
+.pes-hero h1{color:#e5c477;font-size:27px}
+.pes-hero p{color:#ddd}
+.pes-public-panel{margin-top:20px;padding:18px;background:#171717;border:1px solid #806333;border-radius:15px}
+.pes-public-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:15px}
+.pes-public-card{padding:15px;background:#211c13;border:1px solid #806333;border-radius:12px}
+.pes-public-card h3{color:#e5c477;text-align:center}
+.pes-public-card p{padding:5px;border-bottom:1px solid #443822}
+.pes-public-match{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 5px;border-bottom:1px solid #443822}
+.pes-public-score{color:#e5c477;font-weight:bold}
+.pes-public-table-wrap{overflow-x:auto}
+.pes-public-table{width:100%;min-width:560px;border-collapse:collapse;text-align:center;font-size:13px}
+.pes-public-table th,.pes-public-table td{padding:10px 6px;border-bottom:1px solid #574629}
+.pes-public-table th{color:#e5c477;background:#211c13}
+.pes-public-champion{text-align:center;padding:25px;color:#e5c477;font-size:23px}
+.pes-public-status{display:inline-block;padding:7px 14px;border:1px solid #b99a52;border-radius:20px;color:#e5c477}
+</style>
+</head>
+<body>
+<main class="wrap pes-public">
+  <header class="pes-hero">
+    <h1>⚽ SIGMA PES 21</h1>
+    <h2><%= tournament.title %></h2>
+    <p>البطولة الرسمية - PlayStation 4</p>
+    <p>عدد اللاعبين: <%= tournament.player_count %></p>
+    <span class="pes-public-status"><%= tournament.status === 'registration' ? 'التسجيل مفتوح' : tournament.status === 'groups' ? 'مرحلة المجموعات' : tournament.status === 'quarterfinals' ? 'ربع النهائي' : tournament.status === 'semifinals' ? 'نصف النهائي' : tournament.status === 'final' ? 'المباراة النهائية' : 'انتهت البطولة' %></span>
+  </header>
+
+  <section class="pes-public-panel">
+    <h2>👥 اللاعبون المسجلون</h2>
+    <div class="pes-public-grid">
+      <% players.forEach(player => { %>
+        <div class="pes-public-card">
+          <p>المقعد <%= player.player_number %>: <strong><%= player.player_name || 'بانتظار التسجيل' %></strong></p>
+        </div>
+      <% }) %>
+    </div>
+  </section>
+
+  <% if (tournament.status !== 'registration') { %>
+  <section class="pes-public-panel">
+    <h2>🏆 مجموعات البطولة والترتيب</h2>
+    <div class="pes-public-grid">
+      <% groups.forEach(group => { %>
+        <div class="pes-public-card">
+          <h3>المجموعة <%= ['أ','ب','ج','د'][group.number - 1] %></h3>
+          <% group.players.forEach(player => { %>
+            <p>⚽ <strong><%= player.player_name %></strong></p>
+          <% }) %>
+          <div class="pes-public-table-wrap">
+            <table class="pes-public-table">
+              <thead><tr><th>#</th><th>اللاعب</th><th>لعب</th><th>فارق</th><th>نقاط</th></tr></thead>
+              <tbody>
+                <% group.standings.forEach((player,index) => { %>
+                  <tr>
+                    <td><%= index + 1 %></td>
+                    <td><%= player.player_name %></td>
+                    <td><%= player.played %></td>
+                    <td><%= player.goalDifference %></td>
+                    <td><strong class="pes-public-score"><%= player.points %></strong></td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  </section>
+
+  <section class="pes-public-panel">
+    <h2>⚽ مباريات المجموعات</h2>
+    <% groupMatches.forEach(match => { %>
+      <div class="pes-public-match">
+        <strong><%= match.home_name %></strong>
+        <span class="pes-public-score"><%= match.status === 'completed' ? match.home_score + ' - ' + match.away_score : 'لم تُلعب بعد' %></span>
+        <strong><%= match.away_name %></strong>
+      </div>
+    <% }) %>
+  </section>
+  <% } %>
+
+  <% if (knockoutMatches.length > 0) { %>
+  <section class="pes-public-panel">
+    <h2>🥇 الأدوار الإقصائية</h2>
+    <div class="pes-public-grid">
+      <% knockoutMatches.forEach(match => { %>
+        <div class="pes-public-card">
+          <h3><%= match.stage === 'quarterfinal' ? 'ربع النهائي' : match.stage === 'semifinal' ? 'نصف النهائي' : 'النهائي' %> - المباراة <%= match.match_order %></h3>
+          <div class="pes-public-match">
+            <strong><%= match.home_name %></strong>
+            <span class="pes-public-score"><%= match.status === 'completed' ? match.home_score + ' - ' + match.away_score : 'لم تُلعب بعد' %></span>
+            <strong><%= match.away_name %></strong>
+          </div>
+          <% if (match.status === 'completed' && match.winner_player_id) { %>
+            <p>🏅 الفائز: <strong><%= Number(match.winner_player_id) === Number(match.home_player_id) ? match.home_name : match.away_name %></strong></p>
+          <% } %>
+        </div>
+      <% }) %>
+    </div>
+  </section>
+  <% } %>
+
+  <% if (champion) { %>
+    <section class="pes-public-panel pes-public-champion">
+      🏆 بطل بطولة SIGMA PES 21
+      <h2><%= champion %></h2>
+      <p>مبروك الفوز بالبطولة!</p>
+    </section>
+  <% } %>
+</main>
+</body>
+</html>

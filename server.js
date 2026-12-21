@@ -166,6 +166,58 @@ async function initDB() {
 
 
 
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pes_tournaments (
+      id SERIAL PRIMARY KEY,
+      owner_id INTEGER NOT NULL REFERENCES admins(id),
+      title TEXT NOT NULL DEFAULT 'مسابقات بيس ٢١',
+      player_count INTEGER NOT NULL CHECK (player_count IN (16,20)),
+      status TEXT NOT NULL DEFAULT 'registration',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS pes_players (
+      id SERIAL PRIMARY KEY,
+      tournament_id INTEGER NOT NULL REFERENCES pes_tournaments(id) ON DELETE CASCADE,
+      player_number INTEGER NOT NULL,
+      player_name TEXT,
+      group_number INTEGER,
+      registered_at TIMESTAMP,
+      UNIQUE(tournament_id, player_number)
+    );
+
+    CREATE TABLE IF NOT EXISTS pes_qr_tokens (
+      id SERIAL PRIMARY KEY,
+      tournament_id INTEGER NOT NULL REFERENCES pes_tournaments(id) ON DELETE CASCADE,
+      player_id INTEGER NOT NULL UNIQUE REFERENCES pes_players(id) ON DELETE CASCADE,
+      token TEXT NOT NULL UNIQUE,
+      used BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS pes_matches (
+      id SERIAL PRIMARY KEY,
+      tournament_id INTEGER NOT NULL REFERENCES pes_tournaments(id) ON DELETE CASCADE,
+      stage TEXT NOT NULL,
+      group_number INTEGER,
+      home_player_id INTEGER REFERENCES pes_players(id),
+      away_player_id INTEGER REFERENCES pes_players(id),
+      home_score INTEGER,
+      away_score INTEGER,
+      home_penalties INTEGER,
+      away_penalties INTEGER,
+      winner_player_id INTEGER REFERENCES pes_players(id),
+      status TEXT NOT NULL DEFAULT 'pending',
+      match_order INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS pes_player_name_unique
+    ON pes_players(tournament_id, LOWER(player_name))
+    WHERE player_name IS NOT NULL;
+  `);
 }
 
 
@@ -994,6 +1046,718 @@ app.post('/admin/reveal', admin, async (req, res) => {
   }
 
   res.redirect('/admin/voting');
+});
+
+
+app.get('/admin/pes21', admin, async (req, res, next) => {
+  try {
+    const result = req.admin.role === 'super'
+      ? await pool.query('SELECT * FROM pes_tournaments ORDER BY id DESC LIMIT 1')
+      : await pool.query('SELECT * FROM pes_tournaments WHERE owner_id=$1 ORDER BY id DESC LIMIT 1', [req.admin.id]);
+
+    const tournament = result.rows[0] || null;
+    let qr = [];
+    let registeredCount = 0;
+    let groups = [];
+    let groupMatches = [];
+    let knockoutMatches = [];
+
+    if (tournament) {
+      const players = await pool.query(
+        'SELECT p.id,p.player_number,p.player_name,q.token,p.group_number FROM pes_players p JOIN pes_qr_tokens q ON q.player_id=p.id WHERE p.tournament_id=$1 ORDER BY p.player_number',
+        [tournament.id]
+      );
+      registeredCount = players.rows.filter(p => p.player_name).length;
+      const base = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+      qr = await Promise.all(players.rows.map(async p => ({
+        ...p,
+        register_url: p.player_name ? null : `${base}/pes21/register/${p.token}`,
+        qr_data: p.player_name ? null : await QRCode.toDataURL(`${base}/pes21/register/${p.token}`, { width: 180, margin: 1 })
+      })));
+
+      groups = [1, 2, 3, 4].map(number => ({
+        number,
+        players: players.rows.filter(p => Number(p.group_number) === number)
+      }));
+
+      const matches = await pool.query(
+        `SELECT m.*, h.player_name AS home_name, a.player_name AS away_name
+         FROM pes_matches m
+         JOIN pes_players h ON h.id=m.home_player_id
+         JOIN pes_players a ON a.id=m.away_player_id
+         WHERE m.tournament_id=$1
+         ORDER BY CASE WHEN m.stage='group' THEN 0 ELSE 1 END,
+                  m.group_number NULLS LAST, m.match_order`,
+        [tournament.id]
+      );
+      groupMatches = matches.rows.filter(m => m.stage === 'group');
+      knockoutMatches = matches.rows.filter(m => m.stage !== 'group');
+
+      groups = groups.map(group => {
+        const table = group.players.map(player => ({
+          ...player,
+          played: 0,
+          wins: 0,
+          draws: 0,
+          losses: 0,
+          goalsFor: 0,
+          goalsAgainst: 0,
+          goalDifference: 0,
+          points: 0
+        }));
+
+        for (const match of groupMatches.filter(m =>
+          Number(m.group_number) === group.number && m.status === 'completed'
+        )) {
+          const home = table.find(p => Number(p.id) === Number(match.home_player_id));
+          const away = table.find(p => Number(p.id) === Number(match.away_player_id));
+          if (!home || !away) continue;
+
+          const hs = Number(match.home_score);
+          const as = Number(match.away_score);
+
+          home.played++;
+          away.played++;
+          home.goalsFor += hs;
+          home.goalsAgainst += as;
+          away.goalsFor += as;
+          away.goalsAgainst += hs;
+
+          if (hs > as) {
+            home.wins++;
+            away.losses++;
+            home.points += 3;
+          } else if (hs < as) {
+            away.wins++;
+            home.losses++;
+            away.points += 3;
+          } else {
+            home.draws++;
+            away.draws++;
+            home.points++;
+            away.points++;
+          }
+        }
+
+        table.forEach(p => {
+          p.goalDifference = p.goalsFor - p.goalsAgainst;
+        });
+
+        table.sort((a, b) =>
+          b.points - a.points ||
+          b.goalDifference - a.goalDifference ||
+          b.goalsFor - a.goalsFor ||
+          a.player_name.localeCompare(b.player_name, 'ar')
+        );
+
+        return { ...group, standings: table };
+      });
+    }
+
+    res.render('pes21', { tournament, qr, registeredCount, groups, groupMatches, knockoutMatches, admin: req.admin });
+  } catch (error) { next(error); }
+});
+
+app.post('/admin/pes21/create', admin, async (req, res, next) => {
+  const playerCount = Number(req.body.playerCount);
+  const title = String(req.body.title || 'بطولة SIGMA بيس ٢١').trim().slice(0, 100);
+  if (![16, 20].includes(playerCount) || !title) {
+    return res.status(400).send('اختر 16 أو 20 لاعباً واكتب اسم البطولة.');
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const created = await client.query(
+      'INSERT INTO pes_tournaments(owner_id,title,player_count) VALUES($1,$2,$3) RETURNING id',
+      [req.admin.id, title, playerCount]
+    );
+    const tournamentId = created.rows[0].id;
+
+    for (let i = 1; i <= playerCount; i++) {
+      const player = await client.query(
+        'INSERT INTO pes_players(tournament_id,player_number) VALUES($1,$2) RETURNING id',
+        [tournamentId, i]
+      );
+      const token = crypto.randomBytes(24).toString('hex');
+      await client.query(
+        'INSERT INTO pes_qr_tokens(tournament_id,player_id,token) VALUES($1,$2,$3)',
+        [tournamentId, player.rows[0].id, token]
+      );
+    }
+
+    await client.query('COMMIT');
+    res.redirect('/admin/pes21');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
+});
+
+app.get('/pes21/register/:token', async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT q.used, p.player_name
+       FROM pes_qr_tokens q
+       JOIN pes_players p ON p.id=q.player_id
+       WHERE q.token=$1`,
+      [req.params.token]
+    );
+    if (!result.rows.length) return res.status(404).send('رمز التسجيل غير صالح.');
+    if (result.rows[0].used || result.rows[0].player_name) {
+      return res.status(410).send('هذا الرمز تم استخدامه مسبقاً.');
+    }
+    res.render('pes21-register', { token: req.params.token });
+  } catch (error) { next(error); }
+});
+
+app.post('/pes21/register/:token', async (req, res, next) => {
+  const playerName = String(req.body.playerName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!playerName) return res.status(400).send('يرجى إدخال اسم اللاعب.');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `SELECT q.id, q.used, p.id AS player_id, p.player_name, p.tournament_id
+       FROM pes_qr_tokens q
+       JOIN pes_players p ON p.id=q.player_id
+       WHERE q.token=$1
+       FOR UPDATE OF q, p`,
+      [req.params.token]
+    );
+
+    if (!result.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).send('رمز التسجيل غير صالح.');
+    }
+
+    const seat = result.rows[0];
+    if (seat.used || seat.player_name) {
+      await client.query('ROLLBACK');
+      return res.status(410).send('هذا الرمز تم استخدامه مسبقاً.');
+    }
+
+    await client.query(
+      'UPDATE pes_players SET player_name=$1, registered_at=CURRENT_TIMESTAMP WHERE id=$2',
+      [playerName, seat.player_id]
+    );
+    await client.query(
+      'UPDATE pes_qr_tokens SET used=TRUE WHERE id=$1',
+      [seat.id]
+    );
+    await client.query('COMMIT');
+    res.redirect('/pes21/tournament/' + seat.tournament_id);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505') return res.status(409).send('هذا الاسم مسجل مسبقاً في البطولة.');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/admin/pes21/:id/draw', admin, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const found = await client.query(
+      'SELECT * FROM pes_tournaments WHERE id=$1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (!found.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).send('البطولة غير موجودة.');
+    }
+
+    const tournament = found.rows[0];
+    if (req.admin.role !== 'super' && Number(tournament.owner_id) !== Number(req.admin.id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).send('غير مسموح لك بإدارة هذه البطولة.');
+    }
+    if (tournament.status !== 'registration') {
+      await client.query('ROLLBACK');
+      return res.status(409).send('تم إجراء القرعة مسبقاً أو بدأت البطولة.');
+    }
+
+    const result = await client.query(
+      'SELECT id, player_name FROM pes_players WHERE tournament_id=$1 ORDER BY player_number FOR UPDATE',
+      [tournament.id]
+    );
+    const players = result.rows;
+    if (players.length !== tournament.player_count || players.some(p => !p.player_name)) {
+      await client.query('ROLLBACK');
+      return res.status(400).send('لا يمكن إجراء القرعة قبل تسجيل جميع اللاعبين.');
+    }
+
+    for (let i = players.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [players[i], players[j]] = [players[j], players[i]];
+    }
+
+    for (let i = 0; i < players.length; i++) {
+      const groupNumber = Math.floor(i / (players.length / 4)) + 1;
+      await client.query(
+        'UPDATE pes_players SET group_number=$1 WHERE id=$2',
+        [groupNumber, players[i].id]
+      );
+    }
+
+    let matchOrder = 0;
+    for (let group = 1; group <= 4; group++) {
+      const members = players.slice(
+        (group - 1) * (players.length / 4),
+        group * (players.length / 4)
+      );
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          await client.query(
+            `INSERT INTO pes_matches
+             (tournament_id,stage,group_number,home_player_id,away_player_id,match_order)
+             VALUES($1,'group',$2,$3,$4,$5)`,
+            [tournament.id, group, members[i].id, members[j].id, ++matchOrder]
+          );
+        }
+      }
+    }
+
+    await client.query(
+      "UPDATE pes_tournaments SET status='groups' WHERE id=$1",
+      [tournament.id]
+    );
+    await client.query('COMMIT');
+    res.redirect('/admin/pes21');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+
+app.post('/admin/pes21/match/:matchId/result', admin, async (req, res, next) => {
+  const rawHome = req.body.homeScore;
+  const rawAway = req.body.awayScore;
+  const homeScore = Number(rawHome);
+  const awayScore = Number(rawAway);
+
+  if (rawHome === undefined || rawHome === '' ||
+      rawAway === undefined || rawAway === '' ||
+      !Number.isInteger(homeScore) || !Number.isInteger(awayScore) ||
+      homeScore < 0 || awayScore < 0 || homeScore > 99 || awayScore > 99) {
+    return res.status(400).send('نتيجة المباراة غير صحيحة.');
+  }
+
+  const tied = homeScore === awayScore;
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const found = await client.query(
+      `SELECT t.* FROM pes_tournaments t
+       JOIN pes_matches m ON m.tournament_id=t.id
+       WHERE m.id=$1 FOR UPDATE OF t`,
+      [req.params.matchId]
+    );
+
+    if (!found.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).send('المباراة غير موجودة.');
+    }
+
+    const tournament = found.rows[0];
+
+    if (req.admin.role !== 'super' &&
+        Number(tournament.owner_id) !== Number(req.admin.id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).send('غير مسموح لك بإدارة هذه البطولة.');
+    }
+
+    const matchResult = await client.query(
+      'SELECT * FROM pes_matches WHERE id=$1 FOR UPDATE',
+      [req.params.matchId]
+    );
+    const match = matchResult.rows[0];
+
+    if (match.status === 'completed') {
+      await client.query('ROLLBACK');
+      return res.status(409).send('تم تسجيل نتيجة هذه المباراة مسبقاً.');
+    }
+
+    const expectedStatus = {
+      group: 'groups',
+      quarterfinal: 'quarterfinals',
+      semifinal: 'semifinals',
+      final: 'final'
+    }[match.stage];
+
+    if (!expectedStatus || tournament.status !== expectedStatus) {
+      await client.query('ROLLBACK');
+      return res.status(409).send('هذه المباراة ليست ضمن المرحلة الحالية للبطولة.');
+    }
+
+    let winnerId = null;
+
+    if (match.stage !== 'group') {
+      if (tied) {
+        const rawWinner = req.body.winnerPlayerId;
+        const requestedWinner = Number(rawWinner);
+
+        if (rawWinner === undefined || rawWinner === '' ||
+            ![Number(match.home_player_id), Number(match.away_player_id)].includes(requestedWinner)) {
+          await client.query('ROLLBACK');
+          return res.status(400).send('المباراة تعادلت، اختر الفائز بعد ركلات الترجيح.');
+        }
+
+        winnerId = requestedWinner;
+      } else {
+        winnerId = homeScore > awayScore
+          ? match.home_player_id
+          : match.away_player_id;
+      }
+    }
+
+    await client.query(
+      `UPDATE pes_matches
+       SET home_score=$1, away_score=$2,
+           home_penalties=NULL, away_penalties=NULL,
+           winner_player_id=$3, status='completed'
+       WHERE id=$4`,
+      [homeScore, awayScore, winnerId, match.id]
+    );
+
+    if (match.stage !== 'group') {
+      const pending = await client.query(
+        `SELECT COUNT(*)::int AS count
+         FROM pes_matches
+         WHERE tournament_id=$1 AND stage=$2 AND status <> 'completed'`,
+        [tournament.id, match.stage]
+      );
+
+      if (pending.rows[0].count === 0) {
+        const winnersResult = await client.query(
+          `SELECT winner_player_id
+           FROM pes_matches
+           WHERE tournament_id=$1 AND stage=$2
+           ORDER BY match_order`,
+          [tournament.id, match.stage]
+        );
+
+        const winners = winnersResult.rows.map(row => row.winner_player_id);
+
+        if (winners.some(id => !id)) {
+          throw new Error('لم يتم تحديد جميع المتأهلين.');
+        }
+
+        if (match.stage === 'quarterfinal') {
+          if (winners.length !== 4) throw new Error('عدد الفائزين في ربع النهائي غير صحيح.');
+
+          await client.query(
+            `INSERT INTO pes_matches
+             (tournament_id, stage, home_player_id, away_player_id, match_order)
+             VALUES
+             ($1, 'semifinal', $2, $3, 1),
+             ($1, 'semifinal', $4, $5, 2)`,
+            [tournament.id, winners[0], winners[1], winners[2], winners[3]]
+          );
+
+          await client.query(
+            "UPDATE pes_tournaments SET status='semifinals' WHERE id=$1",
+            [tournament.id]
+          );
+        } else if (match.stage === 'semifinal') {
+          if (winners.length !== 2) throw new Error('عدد الفائزين في نصف النهائي غير صحيح.');
+
+          await client.query(
+            `INSERT INTO pes_matches
+             (tournament_id, stage, home_player_id, away_player_id, match_order)
+             VALUES($1, 'final', $2, $3, 1)`,
+            [tournament.id, winners[0], winners[1]]
+          );
+
+          await client.query(
+            "UPDATE pes_tournaments SET status='final' WHERE id=$1",
+            [tournament.id]
+          );
+        } else if (match.stage === 'final') {
+          await client.query(
+            "UPDATE pes_tournaments SET status='completed' WHERE id=$1",
+            [tournament.id]
+          );
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+    res.redirect('/admin/pes21');
+  } catch (error) {
+    await client.query('ROLLBACK');
+
+    if (error.message === 'لم يتم تحديد جميع المتأهلين.' ||
+        error.message === 'عدد الفائزين في ربع النهائي غير صحيح.' ||
+        error.message === 'عدد الفائزين في نصف النهائي غير صحيح.') {
+      return res.status(400).send(error.message);
+    }
+
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/admin/pes21/:id/quarterfinals', admin, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const found = await client.query(
+      'SELECT * FROM pes_tournaments WHERE id=$1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (!found.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).send('البطولة غير موجودة.');
+    }
+
+    const tournament = found.rows[0];
+    if (req.admin.role !== 'super' && Number(tournament.owner_id) !== Number(req.admin.id)) {
+      await client.query('ROLLBACK');
+      return res.status(403).send('غير مسموح لك بإدارة هذه البطولة.');
+    }
+
+    if (tournament.status !== 'groups') {
+      await client.query('ROLLBACK');
+      return res.status(409).send('البطولة ليست في مرحلة المجموعات.');
+    }
+
+    const existing = await client.query(
+      "SELECT id FROM pes_matches WHERE tournament_id=$1 AND stage <> 'group' LIMIT 1",
+      [tournament.id]
+    );
+    if (existing.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).send('تم إنشاء مباريات الأدوار الإقصائية مسبقاً.');
+    }
+
+    const matchesResult = await client.query(
+      "SELECT * FROM pes_matches WHERE tournament_id=$1 AND stage='group' FOR UPDATE",
+      [tournament.id]
+    );
+    const matches = matchesResult.rows;
+
+    if (!matches.length || matches.some(m => m.status !== 'completed' ||
+        m.home_score === null || m.away_score === null)) {
+      await client.query('ROLLBACK');
+      return res.status(400).send('يجب تسجيل نتائج جميع مباريات المجموعات أولاً.');
+    }
+
+    const playersResult = await client.query(
+      'SELECT id, player_name, group_number FROM pes_players WHERE tournament_id=$1',
+      [tournament.id]
+    );
+    const groups = [1, 2, 3, 4].map(number => {
+      const table = playersResult.rows
+        .filter(p => Number(p.group_number) === number)
+        .map(p => ({
+          ...p, played: 0, wins: 0, draws: 0, losses: 0,
+          goalsFor: 0, goalsAgainst: 0, points: 0
+        }));
+
+      for (const match of matches.filter(m => Number(m.group_number) === number)) {
+        const home = table.find(p => Number(p.id) === Number(match.home_player_id));
+        const away = table.find(p => Number(p.id) === Number(match.away_player_id));
+        if (!home || !away) throw new Error('بيانات إحدى مباريات المجموعة غير مكتملة.');
+
+        const hs = Number(match.home_score);
+        const as = Number(match.away_score);
+        home.played++;
+        away.played++;
+        home.goalsFor += hs;
+        home.goalsAgainst += as;
+        away.goalsFor += as;
+        away.goalsAgainst += hs;
+
+        if (hs > as) {
+          home.wins++; away.losses++; home.points += 3;
+        } else if (hs < as) {
+          away.wins++; home.losses++; away.points += 3;
+        } else {
+          home.draws++; away.draws++; home.points++; away.points++;
+        }
+      }
+
+      table.forEach(p => p.goalDifference = p.goalsFor - p.goalsAgainst);
+      table.sort((a, b) =>
+        b.points - a.points ||
+        b.goalDifference - a.goalDifference ||
+        b.goalsFor - a.goalsFor ||
+        a.player_name.localeCompare(b.player_name, 'ar')
+      );
+
+      const expectedPlayers = Number(tournament.player_count) / 4;
+      const expectedMatches = expectedPlayers * (expectedPlayers - 1) / 2;
+      if (table.length !== expectedPlayers ||
+          matches.filter(m => Number(m.group_number) === number).length !== expectedMatches ||
+          table.some(p => p.played !== expectedPlayers - 1)) {
+        throw new Error('عدد لاعبي أو مباريات إحدى المجموعات غير مكتمل.');
+      }
+      return table;
+    });
+
+    const pairings = [
+      [groups[0][0], groups[1][1]],
+      [groups[1][0], groups[0][1]],
+      [groups[2][0], groups[3][1]],
+      [groups[3][0], groups[2][1]]
+    ];
+
+    for (let i = 0; i < pairings.length; i++) {
+      await client.query(
+        `INSERT INTO pes_matches
+         (tournament_id, stage, home_player_id, away_player_id, match_order)
+         VALUES($1, 'quarterfinal', $2, $3, $4)`,
+        [tournament.id, pairings[i][0].id, pairings[i][1].id, i + 1]
+      );
+    }
+
+    await client.query(
+      "UPDATE pes_tournaments SET status='quarterfinals' WHERE id=$1",
+      [tournament.id]
+    );
+
+    await client.query('COMMIT');
+    res.redirect('/admin/pes21');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.message === 'بيانات إحدى مباريات المجموعة غير مكتملة.' ||
+        error.message === 'عدد لاعبي أو مباريات إحدى المجموعات غير مكتمل.') {
+      return res.status(400).send(error.message);
+    }
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/pes21/tournament/:id', async (req, res, next) => {
+  try {
+    const tournamentResult = await pool.query(
+      'SELECT * FROM pes_tournaments WHERE id=$1',
+      [req.params.id]
+    );
+
+    if (!tournamentResult.rows.length) {
+      return res.status(404).send('البطولة غير موجودة.');
+    }
+
+    const tournament = tournamentResult.rows[0];
+
+    const playersResult = await pool.query(
+      'SELECT id, player_number, player_name, group_number FROM pes_players WHERE tournament_id=$1 ORDER BY player_number',
+      [tournament.id]
+    );
+    const players = playersResult.rows;
+
+    const matchesResult = await pool.query(
+      `SELECT m.*, h.player_name AS home_name, a.player_name AS away_name
+       FROM pes_matches m
+       JOIN pes_players h ON h.id=m.home_player_id
+       JOIN pes_players a ON a.id=m.away_player_id
+       WHERE m.tournament_id=$1
+       ORDER BY CASE WHEN m.stage='group' THEN 0 ELSE 1 END,
+                m.group_number NULLS LAST, m.match_order`,
+      [tournament.id]
+    );
+
+    const allMatches = matchesResult.rows;
+    const groupMatches = allMatches.filter(m => m.stage === 'group');
+    const knockoutMatches = allMatches.filter(m => m.stage !== 'group');
+
+    const groups = [1, 2, 3, 4].map(number => {
+      const table = players
+        .filter(p => Number(p.group_number) === number)
+        .map(player => ({
+          ...player,
+          played: 0,
+          wins: 0,
+          draws: 0,
+          losses: 0,
+          goalsFor: 0,
+          goalsAgainst: 0,
+          goalDifference: 0,
+          points: 0
+        }));
+
+      for (const match of groupMatches.filter(m =>
+        Number(m.group_number) === number && m.status === 'completed'
+      )) {
+        const home = table.find(p => Number(p.id) === Number(match.home_player_id));
+        const away = table.find(p => Number(p.id) === Number(match.away_player_id));
+        if (!home || !away) continue;
+
+        const hs = Number(match.home_score);
+        const as = Number(match.away_score);
+
+        home.played++;
+        away.played++;
+        home.goalsFor += hs;
+        home.goalsAgainst += as;
+        away.goalsFor += as;
+        away.goalsAgainst += hs;
+
+        if (hs > as) {
+          home.wins++;
+          away.losses++;
+          home.points += 3;
+        } else if (hs < as) {
+          away.wins++;
+          home.losses++;
+          away.points += 3;
+        } else {
+          home.draws++;
+          away.draws++;
+          home.points++;
+          away.points++;
+        }
+      }
+
+      table.forEach(p => {
+        p.goalDifference = p.goalsFor - p.goalsAgainst;
+      });
+
+      table.sort((a, b) =>
+        b.points - a.points ||
+        b.goalDifference - a.goalDifference ||
+        b.goalsFor - a.goalsFor ||
+        a.player_name.localeCompare(b.player_name, 'ar')
+      );
+
+      return { number, players: table, standings: table };
+    });
+
+    let champion = null;
+    if (tournament.status === 'completed') {
+      const finalMatch = knockoutMatches.find(m => m.stage === 'final' && m.status === 'completed');
+      if (finalMatch && finalMatch.winner_player_id) {
+        const winner = players.find(p => Number(p.id) === Number(finalMatch.winner_player_id));
+        champion = winner ? winner.player_name : null;
+      }
+    }
+
+    res.render('pes21-public', {
+      tournament,
+      players,
+      groups,
+      groupMatches,
+      knockoutMatches,
+      champion
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get('/vote/:token', async (req, res) => {

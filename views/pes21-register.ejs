@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تسجيل لاعب - SIGMA بيس ٢١</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.pes-register{max-width:480px;margin:50px auto;padding:28px;background:#171717;border:1px solid #b99a52;border-radius:18px;text-align:center}
+.pes-register h1{color:#d7b65e}
+.pes-register input{width:100%;box-sizing:border-box;padding:14px;margin:18px 0;border-radius:9px;border:1px solid #9b8245;background:#222;color:white;font-size:18px}
+.pes-register button{width:100%;padding:14px;border:0;border-radius:9px;background:#c5a34e;color:#171717;font-weight:bold;font-size:17px}
+</style>
+</head>
+<body>
+<main class="wrap">
+<section class="pes-register">
+<h1>⚽ SIGMA بيس ٢١</h1>
+<h2>تسجيل لاعب البطولة</h2>
+<p>أدخل اسمك لحجز مقعدك في البطولة.</p>
+<form method="post" action="/pes21/register/<%= token %>">
+<input name="playerName" maxlength="40" required placeholder="اسم اللاعب" autocomplete="name">
+<button type="submit">تأكيد التسجيل</button>
+</form>
+</section>
+</main>
+</body>
+</html>
