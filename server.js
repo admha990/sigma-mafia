@@ -1,13 +1,24 @@
 const express = require('express');
 const session = require('express-session');
+const connectPgSimple = require('connect-pg-simple');
 const { Pool } = require('pg');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 const path = require('path');
+const multer = require('multer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+const profileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    cb(null, allowed.includes(file.mimetype));
+  }
+});
 
 if (!process.env.DATABASE_URL) {
   console.error('DATABASE_URL is missing');
@@ -60,6 +71,9 @@ async function initDB() {
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  await pool.query("ALTER TABLE admins ADD COLUMN IF NOT EXISTS age INTEGER");
+  await pool.query("ALTER TABLE admins ADD COLUMN IF NOT EXISTS photo_data BYTEA");
+  await pool.query("ALTER TABLE admins ADD COLUMN IF NOT EXISTS photo_type TEXT");
   await pool.query('ALTER TABLE rounds ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES admins(id)');
   const superEmail = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
   const superName = (process.env.SUPER_ADMIN_NAME || 'المشرف الرئيسي').trim();
@@ -74,7 +88,6 @@ async function initDB() {
     `INSERT INTO admins (name,email,password_hash,role,status)
      VALUES ($1,$2,$3,'super','approved')
      ON CONFLICT (email) DO UPDATE SET
-       name=EXCLUDED.name,
        password_hash=EXCLUDED.password_hash,
        role='super',
        status='approved'
@@ -131,11 +144,20 @@ app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.set("trust proxy", 1);
+const PgSession = connectPgSimple(session);
+
 app.use(session({
+  store: new PgSession({
+    pool,
+    tableName: 'user_sessions',
+    createTableIfMissing: true
+  }),
   secret: process.env.SESSION_SECRET || 'development-session-secret-change-me',
   resave: false,
   saveUninitialized: false,
+  rolling: true,
   cookie: {
+    maxAge: 30 * 24 * 60 * 60 * 1000,
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production'
@@ -421,6 +443,76 @@ app.post('/admin/mafia/sent', admin, async (req, res) => {
     [req.body.token, req.admin.id]
   );
   res.redirect('/admin/mafia');
+});
+
+
+app.get('/admin/profile', admin, async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      'SELECT id,name,email,role,status,age,(photo_data IS NOT NULL) AS has_photo FROM admins WHERE id=$1',
+      [req.admin.id]
+    );
+    res.render('profile', { admin: result.rows[0], error: null, success: null });
+  } catch (error) { next(error); }
+});
+
+app.get('/admin/profile/photo', admin, async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      'SELECT photo_data,photo_type FROM admins WHERE id=$1',
+      [req.admin.id]
+    );
+    const user = result.rows[0];
+    if (!user || !user.photo_data) return res.sendStatus(404);
+    res.set('Content-Type', user.photo_type);
+    res.set('Cache-Control', 'private, no-store');
+    res.send(user.photo_data);
+  } catch (error) { next(error); }
+});
+
+app.post('/admin/profile', admin, profileUpload.single('photo'), async (req, res, next) => {
+  try {
+    const name = String(req.body.name || '').trim();
+    const ageText = String(req.body.age || '').trim();
+    const age = ageText === '' ? null : Number(ageText);
+
+    if (name.length < 2 || name.length > 60 ||
+        (age !== null && (!Number.isInteger(age) || age < 1 || age > 120))) {
+      const result = await pool.query(
+        'SELECT id,name,email,role,status,age,(photo_data IS NOT NULL) AS has_photo FROM admins WHERE id=$1',
+        [req.admin.id]
+      );
+      return res.render('profile', {
+        admin: result.rows[0],
+        error: 'تأكد من الاسم، والعمر يجب أن يكون بين 1 و120 أو اتركه فارغاً.',
+        success: null
+      });
+    }
+
+    if (req.body.photoSelected === 'yes' && !req.file) {
+      const result = await pool.query(
+        'SELECT id,name,email,role,status,age,(photo_data IS NOT NULL) AS has_photo FROM admins WHERE id=$1',
+        [req.admin.id]
+      );
+      return res.render('profile', {
+        admin: result.rows[0],
+        error: 'الصورة غير صالحة. استخدم JPG أو PNG أو WebP بحجم لا يتجاوز 2 ميغابايت.',
+        success: null
+      });
+    }
+
+    await pool.query(
+      `UPDATE admins
+       SET name=$1, age=$2,
+           photo_data=COALESCE($3,photo_data),
+           photo_type=COALESCE($4,photo_type)
+       WHERE id=$5`,
+      [name, age, req.file ? req.file.buffer : null,
+       req.file ? req.file.mimetype : null, req.admin.id]
+    );
+
+    res.redirect('/admin/profile');
+  } catch (error) { next(error); }
 });
 
 app.post('/admin/logout', admin, (req, res) =>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ملفي الشخصي - SIGMA MAFIA</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap">
+<header>
+<a class="sigma-home-link" href="/admin" aria-label="الصفحة الرئيسية">
+<img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo">
+</a>
+<a class="button secondary" href="/admin">الرئيسية</a>
+</header>
+
+<section class="panel">
+<h2>ملفي الشخصي</h2>
+
+<div style="text-align:center;margin:20px 0">
+<img src="/admin/profile/photo" alt="الصورة الشخصية"
+style="width:120px;height:120px;border-radius:50%;object-fit:cover;border:3px solid #c5a45b"
+onerror="this.style.display='none'">
+</div>
+
+<% if (error) { %>
+<p style="color:#e88"><%= error %></p>
+<% } %>
+<% if (success) { %>
+<p><%= success %></p>
+<% } %>
+
+<form method="post" action="/admin/profile" enctype="multipart/form-data">
+<label>الاسم</label>
+<input type="text" name="name" value="<%= admin.name %>" required minlength="2" maxlength="60">
+
+<label>البريد الإلكتروني</label>
+<input type="email" value="<%= admin.email %>" disabled>
+
+<label>العمر (اختياري)</label>
+<input type="number" name="age" min="1" max="120" value="<%= admin.age || '' %>" placeholder="اكتب عمرك">
+
+<label>الصورة الشخصية (اختياري)</label>
+<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" onchange="document.getElementById('photoSelected').value=this.files.length?'yes':''">
+<input type="hidden" id="photoSelected" name="photoSelected" value="">
+
+<p class="muted">الصيغ المدعومة: JPG وPNG وWebP، بحد أقصى 2 ميغابايت.</p>
+<button type="submit">حفظ التعديلات</button>
+</form>
+
+<form method="post" action="/admin/logout" style="margin-top:16px">
+<button class="secondary" type="submit">تسجيل الخروج</button>
+</form>
+</section>
+</main>
+</body>
+</html>
