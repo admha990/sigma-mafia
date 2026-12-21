@@ -2,12 +2,12 @@ const express = require('express');
 const session = require('express-session');
 const { Pool } = require('pg');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'change-this-password';
 
 if (!process.env.DATABASE_URL) {
   console.error('DATABASE_URL is missing');
@@ -46,6 +46,46 @@ async function initDB() {
       correct INTEGER NOT NULL
     );
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admins (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'admin',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await pool.query('ALTER TABLE rounds ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES admins(id)');
+  const superEmail = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+  const superName = (process.env.SUPER_ADMIN_NAME || 'المشرف الرئيسي').trim();
+  const superPassword = process.env.SUPER_ADMIN_PASSWORD;
+
+  if (!superEmail || !superPassword) {
+    throw new Error('بيانات المشرف الرئيسي غير مكتملة في إعدادات البيئة');
+  }
+
+  const passwordHash = await bcrypt.hash(superPassword, 12);
+  const superResult = await pool.query(
+    `INSERT INTO admins (name,email,password_hash,role,status)
+     VALUES ($1,$2,$3,'super','approved')
+     ON CONFLICT (email) DO UPDATE SET
+       name=EXCLUDED.name,
+       password_hash=EXCLUDED.password_hash,
+       role='super',
+       status='approved'
+     RETURNING id`,
+    [superName, superEmail, passwordHash]
+  );
+
+  await pool.query(
+    'UPDATE rounds SET owner_id=$1 WHERE owner_id IS NULL',
+    [superResult.rows[0].id]
+  );
+
+
   await pool.query("ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_name TEXT NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE tokens ADD COLUMN IF NOT EXISTS sent INTEGER NOT NULL DEFAULT 0');
 }
@@ -69,13 +109,43 @@ app.use(session({
   }
 }));
 
-const admin = (req, res, next) =>
-  req.session.admin ? next() : res.redirect('/admin/login');
+const admin = async (req, res, next) => {
+  try {
+    if (!req.session.adminId) return res.redirect('/admin/login');
 
-const currentRound = async () => {
-  const result = await pool.query(
-    'SELECT * FROM rounds ORDER BY id DESC LIMIT 1'
-  );
+    const result = await pool.query(
+      'SELECT id,name,email,role,status FROM admins WHERE id=$1',
+      [req.session.adminId]
+    );
+
+    const user = result.rows[0];
+    if (!user || user.status !== 'approved') {
+      req.session.destroy(() => {});
+      return res.redirect('/admin/login');
+    }
+
+    req.admin = user;
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
+const superAdmin = (req, res, next) =>
+  req.admin && req.admin.role === 'super'
+    ? next()
+    : res.status(403).send('غير مصرح لك بالدخول.');
+
+const currentRound = async (user = null) => {
+  const result = user && user.role !== 'super'
+    ? await pool.query(
+        'SELECT * FROM rounds WHERE owner_id=$1 ORDER BY id DESC LIMIT 1',
+        [user.id]
+      )
+    : await pool.query(
+        'SELECT * FROM rounds ORDER BY id DESC LIMIT 1'
+      );
+
   return result.rows[0] || null;
 };
 
@@ -88,16 +158,122 @@ app.get('/', async (req, res) => {
   res.render('home', { round: r });
 });
 
+
 app.get('/admin/login', (req, res) =>
   res.render('login', { error: null })
 );
 
-app.post('/admin/login', (req, res) => {
-  if (req.body.password === ADMIN_PASSWORD) {
-    req.session.admin = true;
-    return res.redirect('/admin');
+app.get('/admin/register', (req, res) =>
+  res.render('register', { error: null, success: null })
+);
+
+app.post('/admin/register', async (req, res) => {
+  const name = String(req.body.name || '').trim();
+  const email = String(req.body.email || '').trim().toLowerCase();
+  const password = String(req.body.password || '');
+
+  if (name.length < 2 || name.length > 60 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      password.length < 8 || password.length > 100) {
+    return res.render('register', {
+      error: 'تحقق من الاسم والبريد، وكلمة المرور يجب أن تكون 8 أحرف على الأقل.',
+      success: null
+    });
   }
-  res.render('login', { error: 'كلمة المرور غير صحيحة' });
+
+  try {
+    const hash = await bcrypt.hash(password, 12);
+    await pool.query(
+      'INSERT INTO admins(name,email,password_hash,role,status) VALUES($1,$2,$3,$4,$5)',
+      [name, email, hash, 'admin', 'pending']
+    );
+    res.render('register', {
+      error: null,
+      success: 'تم إرسال طلبك. انتظر موافقة المشرف الرئيسي قبل تسجيل الدخول.'
+    });
+  } catch (error) {
+    if (error.code === '23505') {
+      return res.render('register', {
+        error: 'هذا البريد مسجل مسبقاً.',
+        success: null
+      });
+    }
+    throw error;
+  }
+});
+
+app.post('/admin/login', async (req, res, next) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+
+    const result = await pool.query(
+      'SELECT * FROM admins WHERE email=$1',
+      [email]
+    );
+    const user = result.rows[0];
+
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      return res.render('login', { error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+    }
+
+    if (user.status === 'pending') {
+      return res.render('login', { error: 'طلبك قيد المراجعة، انتظر موافقة المشرف الرئيسي.' });
+    }
+
+    if (user.status !== 'approved') {
+      return res.render('login', { error: 'لم تتم الموافقة على حسابك.' });
+    }
+
+    req.session.regenerate(error => {
+      if (error) return next(error);
+      req.session.adminId = user.id;
+      res.redirect('/admin');
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+
+app.get('/admin/approvals', admin, superAdmin, async (req, res) => {
+  const result = await pool.query(
+    "SELECT id,name,email,created_at FROM admins WHERE role='admin' AND status='pending' ORDER BY created_at"
+  );
+  res.render('approvals', { admins: result.rows });
+});
+
+app.post('/admin/approve/:id', admin, superAdmin, async (req, res) => {
+  await pool.query(
+    "UPDATE admins SET status='approved' WHERE id=$1 AND role='admin' AND status='pending'",
+    [req.params.id]
+  );
+  res.redirect('/admin/approvals');
+});
+
+app.post('/admin/reject/:id', admin, superAdmin, async (req, res) => {
+  await pool.query(
+    "UPDATE admins SET status='rejected' WHERE id=$1 AND role='admin' AND status='pending'",
+    [req.params.id]
+  );
+  res.redirect('/admin/approvals');
+});
+
+app.get('/admin/history', admin, superAdmin, async (req, res, next) => {
+  try {
+    const result = await pool.query(`
+      SELECT r.id, r.status, r.created_at,
+             a.name AS admin_name,
+             (SELECT COUNT(*)::int FROM players p WHERE p.round_id = r.id) AS player_count,
+             (SELECT COUNT(*)::int FROM votes v WHERE v.round_id = r.id) AS vote_count
+      FROM rounds r
+      LEFT JOIN admins a ON a.id = r.owner_id
+      ORDER BY r.id DESC
+    `);
+    res.render('history', { rounds: result.rows });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post('/admin/logout', admin, (req, res) =>
@@ -105,7 +281,7 @@ app.post('/admin/logout', admin, (req, res) =>
 );
 
 app.get('/admin', admin, async (req, res) => {
-  const r = await currentRound();
+  const r = await currentRound(req.admin);
   let players = [], tokens = [], stats = null, qr = [];
 
   if (r) {
@@ -147,15 +323,22 @@ app.get('/admin', admin, async (req, res) => {
     })));
   }
 
-  res.render('admin', { round: r, players, tokens, qr, stats });
+  res.render('admin', { round: r, players, tokens, qr, stats, admin: req.admin });
 });
 
 
 app.post('/admin/token-sent', admin, async (req, res) => {
-  await pool.query(
-    'UPDATE tokens SET sent=1 WHERE token=$1 AND used=0',
-    [req.body.token]
-  );
+  if (req.admin.role === 'super') {
+    await pool.query(
+      'UPDATE tokens SET sent=1 WHERE token=$1 AND used=0',
+      [req.body.token]
+    );
+  } else {
+    await pool.query(
+      'UPDATE tokens SET sent=1 WHERE token=$1 AND used=0 AND round_id IN (SELECT id FROM rounds WHERE owner_id=$2)',
+      [req.body.token, req.admin.id]
+    );
+  }
   res.redirect('/admin');
 });
 
@@ -185,7 +368,8 @@ app.post('/admin/round', admin, async (req, res) => {
     );
 
     const info = await client.query(
-      "INSERT INTO rounds(status) VALUES ('open') RETURNING id"
+      "INSERT INTO rounds(status,owner_id) VALUES ('open',$1) RETURNING id",
+      [req.admin.id]
     );
 
     const id = info.rows[0].id;
@@ -218,7 +402,7 @@ app.post('/admin/round', admin, async (req, res) => {
 });
 
 app.post('/admin/close', admin, async (req, res) => {
-  const r = await currentRound();
+  const r = await currentRound(req.admin);
   if (r) {
     await pool.query(
       "UPDATE rounds SET status='closed' WHERE id=$1", [r.id]
@@ -228,7 +412,7 @@ app.post('/admin/close', admin, async (req, res) => {
 });
 
 app.post('/admin/reveal', admin, async (req, res) => {
-  const r = await currentRound();
+  const r = await currentRound(req.admin);
   if (!r || r.status !== 'closed') return res.redirect('/admin');
 
   const positions = String(req.body.mafiaText || '')
@@ -496,7 +680,7 @@ app.get('/results/:id', async (req, res) => {
 });
 
 app.get('/results', admin, async (req, res) => {
-  const r = await currentRound();
+  const r = await currentRound(req.admin);
 
   if (!r) return res.render('message', {
     title: 'لا توجد جولة', message: 'أنشئ جولة أولاً.'

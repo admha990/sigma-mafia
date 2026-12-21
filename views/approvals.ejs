@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>طلبات المشرفين - SIGMA MAFIA</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap">
+<img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo">
+<h2>طلبات تسجيل المشرفين</h2>
+
+<% if(admins.length === 0){ %>
+<p>لا توجد طلبات تسجيل معلّقة حالياً.</p>
+<% } %>
+
+<% admins.forEach(a => { %>
+<section class="card">
+<h3><%= a.name %></h3>
+<p>البريد الإلكتروني: <%= a.email %></p>
+<p>تاريخ الطلب: <%= a.created_at %></p>
+
+<form method="post" action="/admin/approve/<%= a.id %>">
+<button type="submit">الموافقة على المشرف</button>
+</form>
+
+<form method="post" action="/admin/reject/<%= a.id %>">
+<button type="submit">رفض الطلب</button>
+</form>
+</section>
+<% }) %>
+
+<p><a href="/admin">العودة إلى لوحة الإدارة</a></p>
+</main>
+</body>
+</html>
