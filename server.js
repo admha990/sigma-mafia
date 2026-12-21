@@ -88,6 +88,28 @@ async function initDB() {
 
   await pool.query("ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_name TEXT NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE tokens ADD COLUMN IF NOT EXISTS sent INTEGER NOT NULL DEFAULT 0');
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS mafia_games (
+      id SERIAL PRIMARY KEY,
+      owner_id INTEGER NOT NULL REFERENCES admins(id),
+      player_count INTEGER NOT NULL,
+      mafia_count INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS mafia_game_players (
+      id SERIAL PRIMARY KEY,
+      game_id INTEGER NOT NULL REFERENCES mafia_games(id) ON DELETE CASCADE,
+      player_number INTEGER NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      role_key TEXT NOT NULL,
+      sent INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(game_id, player_number)
+    );
+  `);
+
 }
 
 
@@ -274,6 +296,106 @@ app.get('/admin/history', admin, superAdmin, async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+});
+
+
+const mafiaRoleNames = {
+  mafia_boss: 'شيخ المافيا',
+  mafia_sniper: 'مافيا القناص',
+  mafia_silencer: 'مافيا التسكيت',
+  mafia_reserve: 'مافيا الاحتياط',
+  righteous_boss: 'شيخ الصالحين',
+  doctor: 'طبيب الصالحين',
+  righteous_child: 'ولد صالح',
+  citizen: 'مواطن صالح'
+};
+
+app.get('/admin/mafia', admin, async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      'SELECT id,player_count,mafia_count,status FROM mafia_games WHERE owner_id=$1 ORDER BY id DESC LIMIT 1',
+      [req.admin.id]
+    );
+    const game = result.rows[0] || null;
+    let qr = [];
+
+    if (game) {
+      const players = await pool.query(
+        'SELECT player_number,token,sent FROM mafia_game_players WHERE game_id=$1 ORDER BY player_number',
+        [game.id]
+      );
+      qr = players.rows;
+    }
+
+    res.render('mafia', { game, qr });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/admin/mafia/create', admin, async (req, res, next) => {
+  const playerCount = Number(req.body.playerCount);
+  const mafiaCount = Number(req.body.mafiaCount);
+  const allowedMafia = ['mafia_boss','mafia_sniper','mafia_silencer','mafia_reserve'];
+  const allowedSpecial = ['righteous_boss','doctor','righteous_child'];
+  const selected = [...new Set([].concat(req.body.roleKeys || []))];
+
+  const mafiaRoles = selected.filter(x => allowedMafia.includes(x));
+  const specialRoles = selected.filter(x => allowedSpecial.includes(x));
+
+  if (
+    !Number.isInteger(playerCount) || playerCount < 10 || playerCount > 15 ||
+    ![3,4].includes(mafiaCount) ||
+    selected.length !== mafiaRoles.length + specialRoles.length ||
+    mafiaRoles.length !== mafiaCount ||
+    selected.length > playerCount
+  ) {
+    return res.status(400).send('تحقق من عدد اللاعبين والكروت المختارة.');
+  }
+
+  const roles = [...selected];
+  while (roles.length < playerCount) roles.push('citizen');
+
+  for (let i = roles.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [roles[i], roles[j]] = [roles[j], roles[i]];
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const created = await client.query(
+      'INSERT INTO mafia_games(owner_id,player_count,mafia_count) VALUES($1,$2,$3) RETURNING id',
+      [req.admin.id, playerCount, mafiaCount]
+    );
+
+    const gameId = created.rows[0].id;
+
+    for (let i = 0; i < playerCount; i++) {
+      const token = crypto.randomBytes(24).toString('hex');
+      await client.query(
+        'INSERT INTO mafia_game_players(game_id,player_number,token,role_key) VALUES($1,$2,$3,$4)',
+        [gameId, i + 1, token, roles[i]]
+      );
+    }
+
+    await client.query('COMMIT');
+    res.redirect('/admin/mafia');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/admin/mafia/sent', admin, async (req, res) => {
+  await pool.query(
+    'UPDATE mafia_game_players SET sent=1 WHERE token=$1 AND game_id IN (SELECT id FROM mafia_games WHERE owner_id=$2)',
+    [req.body.token, req.admin.id]
+  );
+  res.redirect('/admin/mafia');
 });
 
 app.post('/admin/logout', admin, (req, res) =>
@@ -703,6 +825,36 @@ app.get('/results', admin, async (req, res) => {
   res.render('results', {
     round: r, players: players.rows, votes: votes.rows
   });
+});
+
+
+app.get('/mafia/:token', async (req, res, next) => {
+  try {
+    const token = req.params.token;
+
+    if (!/^[a-f0-9]{48}$/.test(token)) {
+      return res.status(404).send('هذا الرمز غير صالح.');
+    }
+
+    const result = await pool.query(
+      'SELECT p.role_key FROM mafia_game_players p JOIN mafia_games g ON g.id=p.game_id WHERE p.token=$1',
+      [token]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).send('هذا الرمز غير موجود.');
+    }
+
+    const roleName = mafiaRoleNames[result.rows[0].role_key];
+    if (!roleName) {
+      return res.status(404).send('الدور غير متاح.');
+    }
+
+    res.set('Cache-Control', 'no-store');
+    res.render('mafia-role', { roleName });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.use((err, req, res, next) => {
