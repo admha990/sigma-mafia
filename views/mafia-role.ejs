@@ -14,7 +14,12 @@
   <section class="panel" style="text-align:center;margin-top:35px">
     <h2>🎭 كرتك السري</h2>
     <p>هذا دورك في لعبة SIGMA MAFIA</p>
-    <h1 style="font-size:32px;margin:35px 0"><%= roleName %></h1>
+    <img
+      src="/images/roles/<%= roleImage %>"
+      alt="<%= roleName %>"
+      style="display:block;width:min(100%,340px);aspect-ratio:3/4;object-fit:cover;margin:25px auto;border:3px solid #d4af37;border-radius:18px;box-shadow:0 0 25px rgba(212,175,55,.35)"
+    >
+    <h1 style="font-size:32px;margin:20px 0;color:#d4af37"><%= roleName %></h1>
     <p class="hint">احتفظ بدورك سراً. لا تُظهر الكرت لأي لاعب آخر.</p>
     <p class="hint">يمكنك مسح نفس الرمز مرة أخرى لرؤية دورك.</p>
   </section>

@@ -984,13 +984,28 @@ app.get('/mafia/:token', async (req, res, next) => {
       return res.status(404).send('هذا الرمز غير موجود.');
     }
 
-    const roleName = mafiaRoleNames[result.rows[0].role_key];
-    if (!roleName) {
+    const roleKey = result.rows[0].role_key;
+    const roleName = mafiaRoleNames[roleKey];
+
+    const roleImages = {
+      mafia_boss: 'mafia-boss.jpg',
+      mafia_sniper: 'mafia-sniper.jpg',
+      mafia_silencer: 'mafia-silencer.jpg',
+      mafia_reserve: 'mafia-reserve.jpg',
+      righteous_boss: 'righteous-sheikh.jpg',
+      doctor: 'righteous-doctor.jpg',
+      righteous_child: 'righteous-child.jpg',
+      citizen: 'good-citizen.jpg'
+    };
+
+    const roleImage = roleImages[roleKey];
+
+    if (!roleName || !roleImage) {
       return res.status(404).send('الدور غير متاح.');
     }
 
     res.set('Cache-Control', 'no-store');
-    res.render('mafia-role', { roleName });
+    res.render('mafia-role', { roleName, roleImage });
   } catch (error) {
     next(error);
   }
