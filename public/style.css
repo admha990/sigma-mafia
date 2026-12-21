@@ -54,3 +54,18 @@
     padding: 10px;
   }
 }
+
+/* SIGMA MAFIA LOGO */
+.sigma-logo {
+  display: block;
+  width: min(100%, 360px);
+  height: auto;
+  margin: 0 auto 18px;
+  border-radius: 12px;
+  filter: drop-shadow(0 0 16px #c69b4d44);
+}
+
+.hero .sigma-logo {
+  width: min(100%, 460px);
+}
+
