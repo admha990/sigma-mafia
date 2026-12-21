@@ -46,7 +46,10 @@ async function initDB() {
       correct INTEGER NOT NULL
     );
   `);
+  await pool.query("ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_name TEXT NOT NULL DEFAULT ''");
 }
+
+
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
@@ -334,6 +337,9 @@ app.post('/vote/:token', async (req, res) => {
     title: 'التصويت مغلق', message: 'انتهت فترة التصويت.'
   });
 
+  const voterName = String(req.body.voter_name || '').trim();
+  if (!voterName || voterName.length > 60) return res.status(400).send('اكتب اسمك بشكل صحيح.');
+
   const picks = [req.body.p1, req.body.p2, req.body.p3].map(Number);
 
   if (picks.some(x => !Number.isInteger(x)) ||
@@ -373,8 +379,8 @@ app.post('/vote/:token', async (req, res) => {
     }
 
     await client.query(
-      'INSERT INTO votes(round_id,token_id,picks,correct) VALUES ($1,$2,$3,$4)',
-      [r.id, t.id, JSON.stringify(picks), correct]
+      'INSERT INTO votes(round_id,token_id,picks,correct,voter_name) VALUES ($1,$2,$3,$4,$5)',
+      [r.id, t.id, JSON.stringify(picks), correct, voterName]
     );
 
     await client.query(
@@ -407,11 +413,11 @@ app.get('/results', admin, async (req, res) => {
   });
 
   const players = await pool.query(
-    'SELECT name,is_mafia FROM players WHERE round_id=$1', [r.id]
+    'SELECT id,name,is_mafia FROM players WHERE round_id=$1', [r.id]
   );
 
   const votes = await pool.query(
-    'SELECT correct,COUNT(*)::int AS n FROM votes WHERE round_id=$1 GROUP BY correct',
+    'SELECT voter_name,picks,correct FROM votes WHERE round_id=$1 ORDER BY id',
     [r.id]
   );
 

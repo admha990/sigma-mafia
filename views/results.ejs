@@ -1,1 +1,39 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>النتائج</title><link rel="stylesheet" href="/style.css"></head><body><main class="wrap"><h1>نتائج الجولة #<%= round.id %></h1><h2>المافيا</h2><div class="players"><% players.filter(p=>p.is_mafia).forEach(p=>{ %><div class="player mafia"><%= p.name %></div><% }) %></div><h2>إحصاءات التصويت</h2><% let full=0,two=0,less=0;votes.forEach(v=>{if(v.correct===3)full=v.n;else if(v.correct===2)two=v.n;else less+=v.n;}); %><p>عرفوا الثلاثة: <strong><%= full %></strong></p><p>عرفوا اثنين: <strong><%= two %></strong></p><p>أقل من اثنين: <strong><%= less %></strong></p><p class="hint">تأكيد هوية الفائز وتسليم الجوائز يتم يدوياً من الإدارة.</p><a class="button" href="/admin">رجوع للإدارة</a></main></body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>نتائج SIGMA MAFIA</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap">
+<h1>نتائج الجولة #<%= round.id %></h1>
+<h2>المافيا</h2>
+<div class="players">
+<% players.filter(p=>p.is_mafia).forEach(p=>{ %>
+<div class="player mafia"><%= p.name %></div>
+<% }) %>
+</div>
+<h2>نتائج المصوّتين</h2>
+<% let full=0,two=0,less=0; votes.forEach(v=>{if(v.correct===3)full++;else if(v.correct===2)two++;else less++;}); %>
+<p>عرفوا الثلاثة: <strong><%= full %></strong></p>
+<p>عرفوا اثنين: <strong><%= two %></strong></p>
+<p>أقل من اثنين: <strong><%= less %></strong></p>
+<% votes.forEach(v=>{ %>
+<div class="player">
+<strong>اسم المصوّت: <%= v.voter_name || 'غير مسجل' %></strong>
+<p>إجاباته:
+<% const ids = JSON.parse(v.picks); %>
+<%= ids.map(id => { const p=players.find(x=>Number(x.id)===Number(id)); return p ? p.name : '؟'; }).join('، ') %>
+</p>
+<p>الإجابات الصحيحة: <strong><%= v.correct %> من 3</strong></p>
+<p>الجائزة:
+<strong><%= v.correct===3 ? '5 دنانير' : v.correct===2 ? 'كوب سحلب' : 'لا يوجد' %></strong>
+</p>
+</div>
+<% }) %>
+<a class="button" href="/admin">رجوع للإدارة</a>
+</main>
+</body>
+</html>
