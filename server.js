@@ -416,7 +416,11 @@ app.post('/admin/logout', admin, (req, res) =>
   req.session.destroy(() => res.redirect('/'))
 );
 
-app.get('/admin', admin, async (req, res) => {
+app.get('/admin', admin, (req, res) => {
+  res.render('admin-home', { admin: req.admin });
+});
+
+app.get('/admin/voting', admin, async (req, res) => {
   const r = await currentRound(req.admin);
   let players = [], tokens = [], stats = null, qr = [];
 
@@ -475,7 +479,7 @@ app.post('/admin/token-sent', admin, async (req, res) => {
       [req.body.token, req.admin.id]
     );
   }
-  res.redirect('/admin');
+  res.redirect('/admin/voting');
 });
 
 app.post('/admin/round', admin, async (req, res) => {
@@ -528,7 +532,7 @@ app.post('/admin/round', admin, async (req, res) => {
     );
 
     await client.query('COMMIT');
-    res.redirect('/admin');
+    res.redirect('/admin/voting');
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -544,12 +548,12 @@ app.post('/admin/close', admin, async (req, res) => {
       "UPDATE rounds SET status='closed' WHERE id=$1", [r.id]
     );
   }
-  res.redirect('/admin');
+  res.redirect('/admin/voting');
 });
 
 app.post('/admin/reveal', admin, async (req, res) => {
   const r = await currentRound(req.admin);
-  if (!r || r.status !== 'closed') return res.redirect('/admin');
+  if (!r || r.status !== 'closed') return res.redirect('/admin/voting');
 
   const positions = String(req.body.mafiaText || '')
     .split(',').map(x => Number(x.trim()) - 1);
@@ -614,7 +618,7 @@ app.post('/admin/reveal', admin, async (req, res) => {
     client.release();
   }
 
-  res.redirect('/admin');
+  res.redirect('/admin/voting');
 });
 
 app.get('/vote/:token', async (req, res) => {

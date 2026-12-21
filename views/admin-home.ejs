@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SIGMA MAFIA</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="wrap">
+<header>
+<img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo">
+<form method="post" action="/admin/logout">
+<button class="secondary">خروج</button>
+</form>
+</header>
+
+<h2>لوحة الإدارة</h2>
+
+<section class="panel">
+<h3>اختر اللعبة</h3>
+<nav class="panel">
+<a class="button" href="/admin/mafia">🎭 لعبة مافيا</a>
+<a class="button" href="/admin/voting">🏆 مسابقات التصويت</a>
+</nav>
+</section>
+
+<% if (admin && admin.role === 'super') { %>
+<section class="panel">
+<h3>إدارة المشرفين</h3>
+<a class="button secondary" href="/admin/approvals">طلبات المشرفين</a>
+<a class="button secondary" href="/admin/history">سجل الجولات</a>
+</section>
+<% } %>
+
+</main>
+</body>
+</html>
