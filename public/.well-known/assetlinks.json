@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sigma.mafia",
+      "sha256_cert_fingerprints": [
+        "D4:40:0C:9A:5C:3C:85:E0:B5:A5:6A:19:B7:2A:5E:11:D3:90:EC:64:68:6B:0D:7B:95:1C:7F:7F:CF:80:55:54"
+      ]
+    }
+  }
+]
