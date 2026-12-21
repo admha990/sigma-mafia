@@ -82,40 +82,6 @@ new QRCode(document.getElementById('mafia-room-qr'), {
   height: 200
 });
 </script>
-<hr>
-<h3>إرسال رموز اللاعبين بالطريقة الفردية</h3>
-<%
-const pendingQR = qr.filter(q => !q.sent);
-const currentQR = pendingQR[0];
-%>
-<p>تم إرسال <%= qr.length - pendingQR.length %> من أصل <%= qr.length %> رمزاً.</p>
-
-<% if (currentQR) { %>
-<div class="qr">
-<strong>اللاعب رقم <%= currentQR.player_number %></strong>
-<div id="mafiaqr-current"></div>
-
-<button type="button" class="secondary"
-onclick="shareMafiaQR(this)"
-data-token="<%= currentQR.token %>"
-data-id="mafiaqr-current">مشاركة واتساب</button>
-
-<form method="post" action="/admin/mafia/sent">
-<input type="hidden" name="token" value="<%= currentQR.token %>">
-<button type="submit" class="secondary">تم الإرسال ← التالي</button>
-</form>
-
-<script>
-new QRCode(document.getElementById('mafiaqr-current'), {
-  text: location.origin + '/mafia/<%= currentQR.token %>',
-  width: 180,
-  height: 180
-});
-</script>
-</div>
-<% } else { %>
-<p>🎉 تم إرسال جميع رموز اللاعبين!</p>
-<% } %>
 </div>
 </section>
 <% } %>
@@ -153,25 +119,7 @@ async function shareRoomQR(button) {
   location.href = 'https://wa.me/?text=' + encodeURIComponent(link);
 }
 
-async function shareMafiaQR(button) {
-  const link = location.origin + '/mafia/' + button.dataset.token;
-  const canvas = document.querySelector('#' + button.dataset.id + ' canvas');
-  try {
-    if (canvas && navigator.share && navigator.canShare) {
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-      const file = new File([blob], 'sigma-mafia-qr.png', {type:'image/png'});
-      if (navigator.canShare({files:[file]})) {
-        try {
-          await navigator.share({files:[file], title:'SIGMA MAFIA', text:link});
-          return;
-        } catch(e) {
-          if (e.name === 'AbortError') return;
-        }
-      }
-    }
-  } catch(e) {}
-  location.href = 'https://wa.me/?text=' + encodeURIComponent(link);
-}
+
 </script>
 </body>
 </html>
