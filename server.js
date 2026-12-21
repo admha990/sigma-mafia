@@ -138,7 +138,7 @@ app.get('/admin', admin, async (req, res) => {
     const base = (process.env.BASE_URL ||
       `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 
-    qr = await Promise.all(tokens.filter(t => !t.used && !t.sent).map(async t => ({
+    qr = await Promise.all(tokens.filter(t => !t.used && !t.sent).slice(0, 1).map(async t => ({
       token: t.token,
       used: t.used,
       data: await QRCode.toDataURL(
@@ -165,7 +165,7 @@ app.post('/admin/round', admin, async (req, res) => {
 
 
   const tokenCount = Math.max(
-    1, Math.min(300, Number(req.body.tokenCount) || 50)
+    1, Math.min(5000, Number(req.body.tokenCount) || 500)
   );
 
   if (names.length !== 14 ||
