@@ -154,6 +154,17 @@ async function initDB() {
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS mafia_game_unique_player_name ON mafia_game_players(game_id, LOWER(player_name)) WHERE player_name IS NOT NULL");
   await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS mafia_game_draw_token_unique ON mafia_game_players(draw_token) WHERE draw_token IS NOT NULL");
 
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS speaking_round INTEGER NOT NULL DEFAULT 0");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS speaking_status TEXT NOT NULL DEFAULT 'waiting'");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS current_player_id INTEGER");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS turn_started_at TIMESTAMPTZ");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS remaining_seconds INTEGER NOT NULL DEFAULT 30");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS silenced_player_id INTEGER");
+  await pool.query("ALTER TABLE mafia_game_players ADD COLUMN IF NOT EXISTS is_eliminated BOOLEAN NOT NULL DEFAULT FALSE");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS speaking_order JSONB NOT NULL DEFAULT '[]'::jsonb");
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS speaking_index INTEGER NOT NULL DEFAULT 0");
+
+
 
 }
 
@@ -376,6 +387,53 @@ const mafiaRoleImages = {
   citizen: 'good-citizen.jpg'
 };
 
+
+async function advanceMafiaTurn(client, game) {
+  const order = Array.isArray(game.speaking_order) ? game.speaking_order : [];
+  let index = Number(game.speaking_index || 0);
+
+  for (let nextIndex = index + 1; nextIndex < order.length; nextIndex++) {
+    const playerId = Number(order[nextIndex]);
+    const result = await client.query(
+      'SELECT id, is_eliminated FROM mafia_game_players WHERE id=$1 AND game_id=$2',
+      [playerId, game.id]
+    );
+
+    if (result.rows.length && !result.rows[0].is_eliminated) {
+      await client.query(
+        "UPDATE mafia_games SET current_player_id=$1, speaking_index=$2, turn_started_at=NOW(), remaining_seconds=30, speaking_status='running' WHERE id=$3",
+        [playerId, nextIndex, game.id]
+      );
+      return true;
+    }
+  }
+
+  await client.query(
+    "UPDATE mafia_games SET current_player_id=NULL, turn_started_at=NULL, remaining_seconds=30, speaking_status='waiting', speaking_order='[]'::jsonb, speaking_index=0, silenced_player_id=NULL WHERE id=$1",
+    [game.id]
+  );
+  return false;
+}
+
+async function syncMafiaTimer(client, game) {
+  if (game.speaking_status !== 'running' || !game.turn_started_at) return game;
+
+  const elapsed = Math.floor((Date.now() - new Date(game.turn_started_at).getTime()) / 1000);
+  const remaining = Math.max(0, Number(game.remaining_seconds) - elapsed);
+
+  if (remaining > 0) {
+    return { ...game, remaining_seconds: remaining };
+  }
+
+  await advanceMafiaTurn(client, game);
+
+  const updated = await client.query(
+    'SELECT * FROM mafia_games WHERE id=$1',
+    [game.id]
+  );
+  return updated.rows[0] || game;
+}
+
 app.get('/admin/mafia', admin, async (req, res, next) => {
   try {
     const result = await pool.query(
@@ -394,7 +452,7 @@ app.get('/admin/mafia', admin, async (req, res, next) => {
     }
 
     const drawnCount = qr.filter(p => p.player_name).length;
-    res.render('mafia', { game, qr, drawnCount });
+    res.render('mafia', { game, qr, drawnCount, allDrawn: !!game && drawnCount === Number(game.player_count) });
   } catch (error) {
     next(error);
   }
@@ -458,6 +516,7 @@ app.post('/admin/mafia/create', admin, async (req, res, next) => {
     client.release();
   }
 });
+
 
 app.post('/admin/mafia/sent', admin, async (req, res) => {
   await pool.query(
@@ -1328,6 +1387,339 @@ app.get('/mafia/:token', async (req, res, next) => {
     res.render('mafia-role', { roleName, roleImage });
   } catch (error) {
     next(error);
+  }
+});
+
+
+app.get('/mafia-room/:roomToken/table', async (req, res, next) => {
+  try {
+    const roomToken = req.params.roomToken;
+    if (!/^[a-f0-9]{48}$/.test(roomToken)) {
+      return res.status(404).send('رابط الغرفة غير صالح.');
+    }
+
+    const result = await pool.query(
+      'SELECT id, player_count, status FROM mafia_games WHERE room_token=$1',
+      [roomToken]
+    );
+
+    if (!result.rows.length || result.rows[0].status !== 'open') {
+      return res.status(404).send('اللعبة غير موجودة أو مغلقة.');
+    }
+
+    const game = result.rows[0];
+    const players = await pool.query(
+      'SELECT COUNT(*)::int AS drawn FROM mafia_game_players WHERE game_id=$1 AND player_name IS NOT NULL',
+      [game.id]
+    );
+
+    if (players.rows[0].drawn !== Number(game.player_count)) {
+      return res.status(403).send('يجب إكمال سحب جميع الكروت أولاً.');
+    }
+
+    res.set('Cache-Control', 'no-store');
+    res.render('mafia-live', { roomToken });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/mafia-room/:roomToken/state', async (req, res, next) => {
+  const roomToken = req.params.roomToken;
+  if (!/^[a-f0-9]{48}$/.test(roomToken)) {
+    return res.status(404).json({ error: 'رابط الغرفة غير صالح.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const result = await client.query(
+      'SELECT * FROM mafia_games WHERE room_token=$1 FOR UPDATE',
+      [roomToken]
+    );
+
+    if (!result.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'اللعبة غير موجودة.' });
+    }
+
+    let game = result.rows[0];
+    game = await syncMafiaTimer(client, game);
+
+    const playersResult = await client.query(
+      'SELECT id, player_number, player_name, role_key, is_eliminated FROM mafia_game_players WHERE game_id=$1 ORDER BY player_number',
+      [game.id]
+    );
+
+    const adminId = req.session && req.session.adminId;
+    let isModerator = false;
+
+    if (adminId) {
+      const owner = await client.query(
+        "SELECT id FROM admins WHERE id=$1 AND status='approved'",
+        [adminId]
+      );
+      isModerator = owner.rows.length > 0 &&
+        String(adminId) === String(game.owner_id);
+    }
+
+    const current = playersResult.rows.find(
+      p => Number(p.id) === Number(game.current_player_id)
+    );
+
+    const statusText = {
+      waiting: 'بانتظار المشرف لبدء جولة الحكي',
+      running: 'جولة الحكي جارية',
+      paused: 'الجولة متوقفة مؤقتاً'
+    }[game.speaking_status] || 'بانتظار بدء الجولة';
+
+    const players = playersResult.rows.map(p => {
+      const eliminated = !!p.is_eliminated;
+      return {
+        id: p.id,
+        name: p.player_name,
+        playerNumber: p.player_number,
+        isEliminated: eliminated,
+        isSilenced: Number(p.id) === Number(game.silenced_player_id),
+        isCurrent: Number(p.id) === Number(game.current_player_id),
+        roleName: eliminated ? (mafiaRoleNames[p.role_key] || 'دور غير معروف') : null,
+        roleImage: eliminated ? (mafiaRoleImages[p.role_key] || null) : null
+      };
+    });
+
+    await client.query('COMMIT');
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      gameId: game.id,
+      round: game.speaking_round,
+      speakingStatus: game.speaking_status,
+      remainingSeconds: Number(game.remaining_seconds),
+      currentPlayerName: current ? current.player_name : null,
+      statusText,
+      isModerator,
+      players
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.post('/admin/mafia/:gameId/speaking/:action', admin, async (req, res, next) => {
+  const gameId = Number(req.params.gameId);
+  const action = req.params.action;
+
+  if (!Number.isInteger(gameId) || gameId <= 0) {
+    return res.status(400).json({ error: 'رقم اللعبة غير صالح.' });
+  }
+
+  if (!['start', 'pause', 'resume', 'next', 'silence', 'eliminate'].includes(action)) {
+    return res.status(400).json({ error: 'الأمر غير معروف.' });
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const result = await client.query(
+      'SELECT * FROM mafia_games WHERE id=$1 AND owner_id=$2 FOR UPDATE',
+      [gameId, req.admin.id]
+    );
+
+    if (!result.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'لا تملك صلاحية التحكم بهذه اللعبة.' });
+    }
+
+    let game = result.rows[0];
+
+    if (game.status !== 'open') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'اللعبة مغلقة.' });
+    }
+
+    const playerId = Number(req.body.playerId);
+
+    if (action === 'start') {
+      if (game.speaking_status !== 'waiting') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'الجولة الحالية لم تنتهِ بعد.' });
+      }
+
+      const allPlayers = await client.query(
+        'SELECT id, player_number, is_eliminated FROM mafia_game_players WHERE game_id=$1 AND player_name IS NOT NULL ORDER BY player_number DESC',
+        [gameId]
+      );
+
+      const drawnCount = allPlayers.rows.length;
+      if (drawnCount !== Number(game.player_count)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'لم يكتمل سحب جميع الكروت.' });
+      }
+
+      let eligible = allPlayers.rows.filter(p =>
+        !p.is_eliminated &&
+        Number(p.id) !== Number(game.silenced_player_id)
+      );
+
+      if (!eligible.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'لا يوجد لاعب مؤهل للحكي في هذه الجولة.' });
+      }
+
+      const randomStart = crypto.randomInt(eligible.length);
+      eligible = eligible.slice(randomStart).concat(eligible.slice(0, randomStart));
+
+      const order = eligible.map(p => Number(p.id));
+      await client.query(
+        "UPDATE mafia_games SET speaking_round=speaking_round+1, speaking_order=$1::jsonb, speaking_index=0, current_player_id=$2, turn_started_at=NOW(), remaining_seconds=30, speaking_status='running' WHERE id=$3",
+        [JSON.stringify(order), order[0], gameId]
+      );
+    }
+
+    if (action === 'pause') {
+      game = await syncMafiaTimer(client, game);
+
+      if (game.speaking_status !== 'running') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'لا توجد جولة جارية لإيقافها.' });
+      }
+
+      const remaining = Math.max(1, Number(game.remaining_seconds));
+
+      await client.query(
+        "UPDATE mafia_games SET speaking_status='paused', turn_started_at=NULL, remaining_seconds=$1 WHERE id=$2",
+        [remaining, gameId]
+      );
+    }
+
+    if (action === 'resume') {
+      if (game.speaking_status !== 'paused') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'الجولة ليست متوقفة مؤقتاً.' });
+      }
+
+      await client.query(
+        "UPDATE mafia_games SET speaking_status='running', turn_started_at=NOW() WHERE id=$1",
+        [gameId]
+      );
+    }
+
+    if (action === 'next') {
+      if (game.speaking_status !== 'running') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'لا يوجد لاعب يتحدث حالياً.' });
+      }
+
+      const currentPlayerBeforeSync = Number(game.current_player_id);
+      game = await syncMafiaTimer(client, game);
+
+      // إذا انتهى الوقت تلقائياً أثناء الطلب، لا نتخطى اللاعب التالي مرة ثانية.
+      if (
+        game.speaking_status === 'running' &&
+        Number(game.current_player_id) === currentPlayerBeforeSync
+      ) {
+        await advanceMafiaTurn(client, game);
+      }
+    }
+
+    if (action === 'silence') {
+      if (game.speaking_status !== 'waiting') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'يمكن منع لاعب بين الجولات فقط.' });
+      }
+
+      if (!Number.isInteger(playerId) || playerId <= 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'اختر لاعباً صحيحاً.' });
+      }
+
+      const target = await client.query(
+        'SELECT id FROM mafia_game_players WHERE id=$1 AND game_id=$2 AND is_eliminated=FALSE AND player_name IS NOT NULL',
+        [playerId, gameId]
+      );
+
+      if (!target.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'اللاعب غير موجود أو مُقصى.' });
+      }
+
+      await client.query(
+        'UPDATE mafia_games SET silenced_player_id=$1 WHERE id=$2',
+        [playerId, gameId]
+      );
+    }
+
+    if (action === 'eliminate') {
+      if (!Number.isInteger(playerId) || playerId <= 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'اختر لاعباً صحيحاً.' });
+      }
+
+      if (game.speaking_status === 'running') {
+        game = await syncMafiaTimer(client, game);
+      }
+
+      const target = await client.query(
+        'SELECT id FROM mafia_game_players WHERE id=$1 AND game_id=$2 AND is_eliminated=FALSE AND player_name IS NOT NULL',
+        [playerId, gameId]
+      );
+
+      if (!target.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'اللاعب غير موجود أو مُقصى مسبقاً.' });
+      }
+
+      await client.query(
+        'UPDATE mafia_game_players SET is_eliminated=TRUE WHERE id=$1 AND game_id=$2',
+        [playerId, gameId]
+      );
+
+      if (Number(game.current_player_id) === playerId) {
+        if (game.speaking_status === 'running') {
+          await advanceMafiaTurn(client, game);
+        } else if (game.speaking_status === 'paused') {
+          const order = Array.isArray(game.speaking_order) ? game.speaking_order : [];
+          let nextPlayer = null;
+
+          for (let i = Number(game.speaking_index || 0) + 1; i < order.length; i++) {
+            const candidate = await client.query(
+              'SELECT id FROM mafia_game_players WHERE id=$1 AND game_id=$2 AND is_eliminated=FALSE',
+              [Number(order[i]), gameId]
+            );
+
+            if (candidate.rows.length) {
+              nextPlayer = { id: candidate.rows[0].id, index: i };
+              break;
+            }
+          }
+
+          if (nextPlayer) {
+            await client.query(
+              "UPDATE mafia_games SET current_player_id=$1, speaking_index=$2, turn_started_at=NULL WHERE id=$3",
+              [nextPlayer.id, nextPlayer.index, gameId]
+            );
+          } else {
+            await client.query(
+              "UPDATE mafia_games SET current_player_id=NULL, turn_started_at=NULL, remaining_seconds=30, speaking_status='waiting', speaking_order='[]'::jsonb, speaking_index=0, silenced_player_id=NULL WHERE id=$1",
+              [gameId]
+            );
+          }
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
   }
 });
 

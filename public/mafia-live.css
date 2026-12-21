@@ -1,0 +1,394 @@
+.live-wrap {
+  max-width: 1100px;
+}
+
+.live-info {
+  display: flex;
+  justify-content: space-around;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 15px;
+  margin: 18px 0;
+  border: 1px solid #b99443;
+  border-radius: 14px;
+  background: #171717;
+  color: #f5e6bd;
+  text-align: center;
+}
+
+.live-info strong {
+  display: block;
+  color: #d6ad55;
+  font-size: 22px;
+  margin-top: 6px;
+}
+
+.table-scene {
+  display: flex;
+  justify-content: center;
+  padding: 35px 10px;
+  overflow: hidden;
+}
+
+.round-table {
+  position: relative;
+  width: min(90vw, 760px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, #342619 0%, #17110d 65%, #090909 100%);
+  border: 12px solid #9b7434;
+  box-shadow: 0 0 0 5px #302316, 0 15px 45px #000;
+}
+
+.table-center {
+  position: absolute;
+  width: 32%;
+  height: 32%;
+  left: 34%;
+  top: 34%;
+  border-radius: 50%;
+  border: 2px solid #b99443;
+  background: #111;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #d6ad55;
+  text-align: center;
+  font-size: clamp(9px, 2vw, 15px);
+}
+
+.table-center img {
+  width: 48%;
+  max-height: 55%;
+  object-fit: contain;
+}
+
+.seats {
+  position: absolute;
+  inset: 0;
+}
+
+.seat {
+  position: absolute;
+  width: 17%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  z-index: 2;
+}
+
+.playing-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 125px;
+  border-radius: 9px;
+  transform-style: preserve-3d;
+  transition: transform .65s ease;
+  box-shadow: 0 5px 14px #000b;
+}
+
+.playing-card.flipped {
+  transform: rotateY(180deg);
+}
+
+.card-back,
+.card-front {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  border: 2px solid #c5a253;
+  backface-visibility: hidden;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+}
+
+.card-back {
+  background: linear-gradient(145deg, #171717, #392b19);
+}
+
+.card-back img {
+  width: 85%;
+  height: 85%;
+  object-fit: contain;
+}
+
+.card-front {
+  transform: rotateY(180deg);
+  background: #eee3c9;
+  color: #21180e;
+}
+
+.card-front img {
+  width: 85%;
+  height: 65%;
+  object-fit: contain;
+}
+
+.card-front strong {
+  font-size: clamp(7px, 1.4vw, 12px);
+}
+
+.card-front span {
+  font-size: 10px;
+  color: #a21d1d;
+  font-weight: bold;
+}
+
+.player-name {
+  color: #fff0c8;
+  font-size: clamp(9px, 1.8vw, 14px);
+  text-shadow: 0 2px 5px #000;
+  max-width: 120%;
+  overflow-wrap: anywhere;
+}
+
+.seat small {
+  color: #f4c45c;
+  font-size: clamp(8px, 1.4vw, 11px);
+}
+
+.seat.current-turn .playing-card {
+  box-shadow: 0 0 0 4px #e8c15d, 0 0 25px #e8c15d;
+}
+
+.seat.eliminated {
+  opacity: .65;
+}
+
+.seat.eliminated .player-name {
+  text-decoration: line-through;
+  color: #aaa;
+}
+
+.control-buttons,
+.silence-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 20px;
+}
+
+.silence-controls select {
+  flex: 1;
+  min-width: 150px;
+  padding: 12px;
+  border-radius: 8px;
+}
+
+#moderatorControls h4 {
+  color: #d6ad55;
+  margin-top: 22px;
+}
+
+@media (max-width: 520px) {
+  .round-table {
+    width: 94vw;
+    border-width: 7px;
+  }
+
+  .seat {
+    width: 19%;
+  }
+
+  .playing-card {
+    border-radius: 6px;
+  }
+
+  .table-center {
+    width: 30%;
+    height: 30%;
+    left: 35%;
+    top: 35%;
+  }
+
+  .live-info {
+    font-size: 12px;
+  }
+}
+
+
+/* SIGMA MAFIA - Premium moderator controls */
+.moderator-panel {
+  margin: 25px auto;
+  padding: 20px;
+  border: 1px solid #8d6b32;
+  border-radius: 20px;
+  background: radial-gradient(circle at top right, #302516, #111 65%);
+  box-shadow: 0 12px 35px #0009, inset 0 1px #d6ad5522;
+}
+.moderator-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 17px;
+  border-bottom: 1px solid #b994433d;
+}
+.moderator-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 1px solid #c5a253;
+  border-radius: 15px;
+  color: #f0ca72;
+  background: linear-gradient(145deg,#49371c,#17120b);
+  font-size: 30px;
+}
+.moderator-heading h3 {
+  margin: 0;
+  color: #f4d58f;
+  font-size: 21px;
+}
+.moderator-heading p {
+  margin: 5px 0 0;
+  color: #b9a780;
+  font-size: 12px;
+}
+.action-card {
+  margin-top: 16px;
+  padding: 17px;
+  border: 1px solid #ffffff17;
+  border-radius: 16px;
+  background: linear-gradient(145deg,#202020,#141414);
+}
+.action-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.action-title > span {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 12px;
+  background: #b9944320;
+  color: #e4bd68;
+  font-size: 23px;
+}
+.action-title h4 {
+  margin: 0;
+  color: #f2d99f;
+  font-size: 16px;
+}
+.action-title small {
+  display: block;
+  margin-top: 4px;
+  color: #aaa08d;
+  font-size: 11px;
+}
+.control-buttons,.silence-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+}
+.control-btn {
+  min-height: 48px;
+  padding: 12px 17px;
+  border: 1px solid #c5a253;
+  border-radius: 12px;
+  color: #fff4d6;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+  transition: transform .15s ease, filter .15s ease, box-shadow .15s ease;
+}
+.control-btn:active {
+  transform: scale(.96);
+  filter: brightness(1.2);
+}
+.start-btn,.resume-btn {
+  background: linear-gradient(135deg,#a77b2e,#e1bd68);
+  color: #171108;
+  box-shadow: 0 5px 16px #b58b3933;
+}
+.pause-btn {
+  background: linear-gradient(135deg,#57451f,#302515);
+  color: #ffdf96;
+}
+.silence-btn {
+  background: linear-gradient(135deg,#343b4d,#202634);
+  border-color: #8293b9;
+}
+.eliminate-card {
+  border-color: #8d343455;
+  background: linear-gradient(145deg,#291b1b,#151313);
+}
+.eliminate-card .action-title > span {
+  color: #ff8c80;
+  background: #a52b2b24;
+}
+.eliminate-card .action-title h4 {
+  color: #ffb0a7;
+}
+.eliminate-btn {
+  background: linear-gradient(135deg,#791f25,#bd3b37);
+  border-color: #e16c62;
+  color: white;
+  box-shadow: 0 5px 16px #a52b2b30;
+}
+.silence-controls select {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid #94763f;
+  border-radius: 12px;
+  background: #111;
+  color: #f6e5bd;
+  font-size: 14px;
+}
+.control-message {
+  margin-top: 14px;
+  color: #f0cd7b;
+}
+@media(max-width:520px) {
+  .moderator-panel { padding: 13px; }
+  .action-card { padding: 13px; }
+  .control-buttons { display: grid; grid-template-columns: 1fr; }
+  .control-btn { width: 100%; min-height: 50px; }
+  .silence-controls { display: grid; grid-template-columns: 1fr; }
+  .silence-controls select { width: 100%; }
+}
+
+.next-btn {
+  background: linear-gradient(135deg,#315b48,#183b2c);
+  border-color: #75b894;
+  color: #e5ffed;
+  box-shadow: 0 5px 16px #24764a33;
+}
+
+
+/* علامة التسكيت على بطاقة اللاعب */
+.playing-card {
+  position: relative;
+}
+
+.muted-badge {
+  position: absolute;
+  z-index: 10;
+  top: -11px;
+  right: -11px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #b88a32, #68430d);
+  border: 2px solid #f5d98b;
+  color: #fff;
+  font-size: 21px;
+  box-shadow: 0 0 13px rgba(220, 170, 65, .65);
+}

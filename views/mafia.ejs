@@ -108,7 +108,10 @@
 
 <p class="hint">الكروت الأساسية إجبارية، ومافيا الاحتياط وحدها اختيارية. باقي الكروت تُوزّع تلقائياً كمواطن صالح.</p>
 <button type="submit">إنشاء اللعبة وتوزيع الكروت</button>
+
 </form>
+
+
 </section>
 
 <% if(game){ %>
@@ -135,6 +138,25 @@
     <p>لم يسحب أي لاعب حتى الآن.</p>
   <% } %>
 </div>
+<% if (allDrawn) { %>
+<div class="game-summary">
+  <h3>🎴 الطاولة الحية</h3>
+  <p>اكتمل سحب جميع الكروت. يمكنكم الآن الدخول إلى الطاولة المشتركة.</p>
+  <a class="button" href="/mafia-room/<%= game.room_token %>/table">الدخول إلى الطاولة الحية</a>
+  <p>امسحوا الرمز للدخول إلى الطاولة الحية:</p>
+  <div class="qr">
+    <div id="mafia-live-qr"></div>
+    <button type="button" class="secondary" onclick="shareRoomQR(this)" data-id="mafia-live-qr" data-type="live">مشاركة QR الطاولة الحية</button>
+  </div>
+  <script>
+  new QRCode(document.getElementById('mafia-live-qr'), {
+    text: location.origin + '/mafia-room/<%= game.room_token %>/table',
+    width: 200,
+    height: 200
+  });
+  </script>
+</div>
+<% } %>
 <div class="qr">
   <div id="mafia-room-qr"></div>
   <button type="button" class="secondary" onclick="shareRoomQR(this)" data-id="mafia-room-qr">مشاركة QR الغرفة</button>
@@ -170,7 +192,7 @@ reserveOption.addEventListener('change', updateGameSummary);
 updateGameSummary();
 
 async function shareRoomQR(button) {
-  const link = location.origin + '/mafia-room/<%= game ? game.room_token : "" %>';
+  const link = location.origin + '/mafia-room/<%= game ? game.room_token : "" %>' + (button.dataset.type === 'live' ? '/table' : '');
   const canvas = document.querySelector('#' + button.dataset.id + ' canvas');
   try {
     if (canvas && navigator.share && navigator.canShare) {

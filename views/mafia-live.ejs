@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>الطاولة الحية - SIGMA MAFIA</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/mafia-live.css">
+</head>
+<body>
+<main class="wrap live-wrap">
+  <header>
+    <a class="sigma-home-link" href="/admin" aria-label="الرئيسية">
+      <img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA">
+    </a>
+    <a class="button secondary" href="/admin/mafia">رجوع</a>
+  </header>
+
+  <h2>🎭 طاولة SIGMA MAFIA الحية</h2>
+  <p id="gameStatus" class="hint">جاري الاتصال بالطاولة...</p>
+
+  <section class="live-info">
+    <div>الجولة <strong id="roundNumber">0</strong></div>
+    <div>الوقت المتبقي <strong id="timer">30</strong> ثانية</div>
+    <div>الدور الحالي <strong id="currentPlayer">بانتظار المشرف</strong></div>
+  </section>
+
+  <section class="table-scene">
+    <div class="round-table">
+      <div class="table-center">
+        <img src="/images/sigma-logo.png" alt="SIGMA MAFIA">
+        <strong>SIGMA MAFIA</strong>
+        <span id="centerStatus">بانتظار بدء الجولة</span>
+      </div>
+      <div id="seats" class="seats"></div>
+    </div>
+  </section>
+
+  <section id="moderatorControls" class="panel moderator-panel" hidden>
+    <div class="moderator-heading">
+      <span class="moderator-icon">♛</span>
+      <div>
+        <h3>غرفة قيادة المشرف</h3>
+        <p>تحكم كامل بمجريات الجولة</p>
+      </div>
+    </div>
+
+    <div class="action-card timer-card">
+      <div class="action-title"><span>⏱</span><div><h4>إدارة التوقيت</h4><small>التحكم بجولات الحديث</small></div></div>
+      <div class="control-buttons">
+        <button id="startButton" type="button" class="control-btn start-btn">▶ بدء الجولة</button>
+        <button id="pauseButton" type="button" class="control-btn pause-btn">⏸ إيقاف مؤقت</button>
+        <button id="nextButton" type="button" class="control-btn next-btn">⏭ إنهاء الدور والانتقال</button>
+        <button id="resumeButton" type="button" class="control-btn resume-btn">▶ استئناف الجولة</button>
+      </div>
+    </div>
+
+    <div class="action-card silence-card">
+      <div class="action-title"><span>🔇</span><div><h4>منع لاعب من الحديث</h4><small>يُمنع من الكلام خلال جولة واحدة فقط</small></div></div>
+      <div class="silence-controls">
+        <select id="silencePlayer">
+          <option value="">اختر اللاعب</option>
+        </select>
+        <button id="silenceButton" type="button" class="control-btn silence-btn">🔇 منع اللاعب لجولة</button>
+      </div>
+    </div>
+
+    <div class="action-card eliminate-card">
+      <div class="action-title"><span>⚔</span><div><h4>إقصاء لاعب</h4><small>كشف بطاقة اللاعب وإظهار دوره للجميع</small></div></div>
+      <div class="silence-controls">
+        <select id="eliminatePlayer">
+          <option value="">اختر اللاعب</option>
+        </select>
+        <button id="eliminateButton" type="button" class="control-btn eliminate-btn">⚔ إقصاء وكشف الدور</button>
+      </div>
+    </div>
+    <p id="controlMessage" class="hint control-message"></p>
+  </section>
+</main>
+
+<script>
+const roomToken = <%- JSON.stringify(roomToken) %>;
+let lastState = null;
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[char]);
+}
+
+function renderSeats(players) {
+  const seats = document.getElementById('seats');
+  const count = players.length;
+  seats.innerHTML = players.map((player, index) => {
+    const angle = (2 * Math.PI * index / count) - Math.PI / 2;
+    const x = 50 + 43 * Math.cos(angle);
+    const y = 50 + 43 * Math.sin(angle);
+    const eliminated = player.isEliminated;
+    return `
+      <div class="seat ${eliminated ? 'eliminated' : ''} ${player.isCurrent ? 'current-turn' : ''}"
+           style="left:${x}%;top:${y}%">
+        <div class="playing-card ${eliminated ? 'flipped' : ''}">
+          <div class="card-back">
+            <img src="/images/sigma-logo.png" alt="SIGMA MAFIA">
+          </div>
+          <div class="card-front">
+            <img src="${eliminated ? '/images/roles/' + encodeURIComponent(player.roleImage) : ''}"
+                 alt="${eliminated ? escapeHtml(player.roleName) : ''}">
+            <strong>${eliminated ? escapeHtml(player.roleName) : ''}</strong>
+            ${eliminated ? '<span>مُقصى</span>' : ''}
+          </div>
+          ${player.isSilenced && !eliminated ? '<div class="muted-badge" title="ممنوع من الحكي">🔇</div>' : ''}
+        </div>
+        <strong class="player-name">${escapeHtml(player.name)}</strong>
+        ${player.isCurrent ? '<small class="turn-label">دورك الآن</small>' : ''}
+      </div>`;
+  }).join('');
+}
+
+function updateSelects(players) {
+  for (const id of ['silencePlayer', 'eliminatePlayer']) {
+    const select = document.getElementById(id);
+    const previous = select.value;
+
+    const html = '<option value="">اختر اللاعب</option>' +
+      players.filter(p => !p.isEliminated).map(p =>
+        `<option value="${p.id}">${escapeHtml(p.name)}</option>`
+      ).join('');
+
+    if (select.dataset.optionsHtml !== html) {
+      select.innerHTML = html;
+      select.dataset.optionsHtml = html;
+
+      if (players.some(p => String(p.id) === previous && !p.isEliminated)) {
+        select.value = previous;
+      }
+    }
+  }
+}
+
+async function loadState() {
+  try {
+    const response = await fetch(`/mafia-room/${roomToken}/state`, {
+      cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('تعذر تحميل حالة اللعبة');
+    const state = await response.json();
+    lastState = state;
+
+    document.getElementById('roundNumber').textContent = state.round;
+    document.getElementById('timer').textContent = state.remainingSeconds;
+    document.getElementById('currentPlayer').textContent =
+      state.currentPlayerName || 'لا يوجد';
+    document.getElementById('gameStatus').textContent = state.statusText;
+    document.getElementById('centerStatus').textContent = state.statusText;
+
+    renderSeats(state.players);
+    updateSelects(state.players);
+
+    document.getElementById('moderatorControls').hidden = !state.isModerator;
+    document.getElementById('startButton').hidden = state.speakingStatus !== 'waiting';
+    document.getElementById('pauseButton').hidden = state.speakingStatus !== 'running';
+    document.getElementById('nextButton').hidden = state.speakingStatus !== 'running';
+    document.getElementById('resumeButton').hidden = state.speakingStatus !== 'paused';
+  } catch (error) {
+    document.getElementById('gameStatus').textContent = 'انقطع الاتصال. نحاول إعادة الاتصال...';
+  }
+}
+
+async function moderatorAction(action, data) {
+  const message = document.getElementById('controlMessage');
+  try {
+    const response = await fetch(`/admin/mafia/${lastState.gameId}/speaking/${action}`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(data || {})
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'تعذر تنفيذ الأمر');
+    message.textContent = 'تم تنفيذ الأمر.';
+    await loadState();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+}
+
+document.getElementById('startButton').addEventListener('click', () => moderatorAction('start'));
+document.getElementById('pauseButton').addEventListener('click', () => moderatorAction('pause'));
+document.getElementById('nextButton').addEventListener('click', () => {
+  if (confirm('هل انتهى اللاعب من الحديث؟ الانتقال للاعب التالي؟')) moderatorAction('next');
+});
+document.getElementById('resumeButton').addEventListener('click', () => moderatorAction('resume'));
+document.getElementById('silenceButton').addEventListener('click', () => {
+  const playerId = document.getElementById('silencePlayer').value;
+  if (!playerId) {
+    document.getElementById('controlMessage').textContent = 'اختر اللاعب أولاً.';
+    return;
+  }
+  moderatorAction('silence', {playerId});
+});
+document.getElementById('eliminateButton').addEventListener('click', () => {
+  const select = document.getElementById('eliminatePlayer');
+  const playerId = select.value;
+  if (!playerId) {
+    document.getElementById('controlMessage').textContent = 'اختر اللاعب الذي تريد إقصاءه.';
+    return;
+  }
+  const playerName = select.options[select.selectedIndex].text;
+  if (!confirm('هل أنت متأكد من إقصاء ' + playerName + ' وكشف دوره؟')) return;
+  moderatorAction('eliminate', {playerId});
+});
+
+loadState();
+setInterval(loadState, 1000);
+</script>
+</body>
+</html>
