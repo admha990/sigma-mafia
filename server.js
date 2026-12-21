@@ -150,8 +150,6 @@ app.post('/admin/round', admin, async (req, res) => {
   const names = (req.body.names || '').split('\n')
     .map(x => x.trim()).filter(Boolean);
 
-  const mafia = String(req.body.mafia || '')
-    .split(',').filter(Boolean).map(Number);
 
   const tokenCount = Math.max(
     1, Math.min(300, Number(req.body.tokenCount) || 50)
@@ -161,14 +159,6 @@ app.post('/admin/round', admin, async (req, res) => {
       new Set(names.map(x => x.toLowerCase())).size !== 14) {
     return res.status(400).send(
       'يجب إدخال 14 اسماً مختلفاً بالضبط. ارجع للوحة الإدارة.'
-    );
-  }
-
-  if (mafia.length !== 3 ||
-      new Set(mafia).size !== 3 ||
-      mafia.some(i => i < 0 || i >= 14)) {
-    return res.status(400).send(
-      'اختَر ثلاثة مافيا بالضبط. ارجع للوحة الإدارة.'
     );
   }
 
@@ -190,7 +180,7 @@ app.post('/admin/round', admin, async (req, res) => {
     for (let i = 0; i < names.length; i++) {
       await client.query(
         'INSERT INTO players(round_id,name,is_mafia) VALUES ($1,$2,$3)',
-        [id, names[i], mafia.includes(i) ? 1 : 0]
+        [id, names[i], 0]
       );
     }
 
@@ -223,11 +213,71 @@ app.post('/admin/close', admin, async (req, res) => {
 
 app.post('/admin/reveal', admin, async (req, res) => {
   const r = await currentRound();
-  if (r) {
-    await pool.query(
-      "UPDATE rounds SET status='revealed' WHERE id=$1", [r.id]
-    );
+  if (!r || r.status !== 'closed') return res.redirect('/admin');
+
+  const positions = String(req.body.mafiaText || '')
+    .split(',').map(x => Number(x.trim()) - 1);
+
+  if (positions.length !== 3 ||
+      new Set(positions).size !== 3 ||
+      positions.some(x => !Number.isInteger(x) || x < 0 || x > 13)) {
+    return res.status(400).send('أدخل ثلاثة أرقام مختلفة من 1 إلى 14.');
   }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const p = await client.query(
+      'SELECT id FROM players WHERE round_id=$1 ORDER BY id',
+      [r.id]
+    );
+
+    if (p.rows.length !== 14) {
+      throw new Error('عدد اللاعبين ليس 14');
+    }
+
+    const mafiaIds = positions.map(i => p.rows[i].id);
+
+    await client.query(
+      'UPDATE players SET is_mafia=0 WHERE round_id=$1',
+      [r.id]
+    );
+
+    await client.query(
+      'UPDATE players SET is_mafia=1 WHERE round_id=$1 AND id=ANY($2::int[])',
+      [r.id, mafiaIds]
+    );
+
+    const votes = await client.query(
+      'SELECT id,picks FROM votes WHERE round_id=$1',
+      [r.id]
+    );
+
+    const mafiaSet = new Set(mafiaIds);
+
+    for (const vote of votes.rows) {
+      const picks = JSON.parse(vote.picks);
+      const correct = picks.filter(id => mafiaSet.has(Number(id))).length;
+      await client.query(
+        'UPDATE votes SET correct=$1 WHERE id=$2',
+        [correct, vote.id]
+      );
+    }
+
+    await client.query(
+      "UPDATE rounds SET status='revealed' WHERE id=$1",
+      [r.id]
+    );
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
   res.redirect('/admin');
 });
 
@@ -304,7 +354,7 @@ app.post('/vote/:token', async (req, res) => {
     message: 'حدّث الصفحة وحاول مرة ثانية.'
   });
 
-  const correct = valid.rows.filter(p => p.is_mafia === 1).length;
+  const correct = 0;
   const client = await pool.connect();
 
   try {
@@ -339,11 +389,7 @@ app.post('/vote/:token', async (req, res) => {
     client.release();
   }
 
-  const message = correct === 3
-    ? 'مبروك! عرفت المافيا الثلاثة وتستحق جائزة 5 دنانير.'
-    : correct === 2
-      ? 'مبروك! عرفت اثنين من المافيا وتستحق كوب سحلب مجاني.'
-      : 'يعطيك العافية على المشاركة!';
+  const message = 'تم تسجيل تصويتك بنجاح. سيتم احتساب النتائج والجوائز بعد إغلاق التصويت وكشف المافيا.';
 
   res.render('message', { title: 'تم تسجيل تصويتك', message });
 });
@@ -353,6 +399,11 @@ app.get('/results', admin, async (req, res) => {
 
   if (!r) return res.render('message', {
     title: 'لا توجد جولة', message: 'أنشئ جولة أولاً.'
+  });
+
+  if (r.status !== 'revealed') return res.render('message', {
+    title: 'النتائج غير جاهزة',
+    message: 'سيتم عرض النتائج بعد إغلاق التصويت وكشف المافيا.'
   });
 
   const players = await pool.query(
