@@ -47,6 +47,7 @@ async function initDB() {
     );
   `);
   await pool.query("ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_name TEXT NOT NULL DEFAULT ''");
+  await pool.query('ALTER TABLE tokens ADD COLUMN IF NOT EXISTS sent INTEGER NOT NULL DEFAULT 0');
 }
 
 
@@ -137,7 +138,7 @@ app.get('/admin', admin, async (req, res) => {
     const base = (process.env.BASE_URL ||
       `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 
-    qr = await Promise.all(tokens.map(async t => ({
+    qr = await Promise.all(tokens.filter(t => !t.used && !t.sent).map(async t => ({
       token: t.token,
       used: t.used,
       data: await QRCode.toDataURL(
@@ -147,6 +148,15 @@ app.get('/admin', admin, async (req, res) => {
   }
 
   res.render('admin', { round: r, players, tokens, qr, stats });
+});
+
+
+app.post('/admin/token-sent', admin, async (req, res) => {
+  await pool.query(
+    'UPDATE tokens SET sent=1 WHERE token=$1 AND used=0',
+    [req.body.token]
+  );
+  res.redirect('/admin');
 });
 
 app.post('/admin/round', admin, async (req, res) => {
