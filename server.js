@@ -19,7 +19,9 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
+
 async function initDB() {
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS rounds (
       id SERIAL PRIMARY KEY,
@@ -89,6 +91,7 @@ async function initDB() {
   await pool.query("ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_name TEXT NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE tokens ADD COLUMN IF NOT EXISTS sent INTEGER NOT NULL DEFAULT 0');
 
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS mafia_games (
       id SERIAL PRIMARY KEY,
@@ -109,6 +112,14 @@ async function initDB() {
       UNIQUE(game_id, player_number)
     );
   `);
+  await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS room_token TEXT");
+  await pool.query("ALTER TABLE mafia_game_players ADD COLUMN IF NOT EXISTS player_name TEXT");
+  await pool.query("ALTER TABLE mafia_game_players ADD COLUMN IF NOT EXISTS drawn_at TIMESTAMP");
+  await pool.query("ALTER TABLE mafia_game_players ADD COLUMN IF NOT EXISTS draw_token TEXT");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS mafia_games_room_token_unique ON mafia_games(room_token) WHERE room_token IS NOT NULL");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS mafia_game_unique_player_name ON mafia_game_players(game_id, LOWER(player_name)) WHERE player_name IS NOT NULL");
+  await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS mafia_game_draw_token_unique ON mafia_game_players(draw_token) WHERE draw_token IS NOT NULL");
+
 
 }
 
@@ -313,7 +324,7 @@ const mafiaRoleNames = {
 app.get('/admin/mafia', admin, async (req, res, next) => {
   try {
     const result = await pool.query(
-      'SELECT id,player_count,mafia_count,status FROM mafia_games WHERE owner_id=$1 ORDER BY id DESC LIMIT 1',
+      'SELECT id,player_count,mafia_count,status,room_token FROM mafia_games WHERE owner_id=$1 ORDER BY id DESC LIMIT 1',
       [req.admin.id]
     );
     const game = result.rows[0] || null;
@@ -321,13 +332,14 @@ app.get('/admin/mafia', admin, async (req, res, next) => {
 
     if (game) {
       const players = await pool.query(
-        'SELECT player_number,token,sent FROM mafia_game_players WHERE game_id=$1 ORDER BY player_number',
+        'SELECT player_number,token,sent,player_name,drawn_at FROM mafia_game_players WHERE game_id=$1 ORDER BY player_number',
         [game.id]
       );
       qr = players.rows;
     }
 
-    res.render('mafia', { game, qr });
+    const drawnCount = qr.filter(p => p.player_name).length;
+    res.render('mafia', { game, qr, drawnCount });
   } catch (error) {
     next(error);
   }
@@ -365,9 +377,10 @@ app.post('/admin/mafia/create', admin, async (req, res, next) => {
   try {
     await client.query('BEGIN');
 
+    const roomToken = crypto.randomBytes(24).toString('hex');
     const created = await client.query(
-      'INSERT INTO mafia_games(owner_id,player_count,mafia_count) VALUES($1,$2,$3) RETURNING id',
-      [req.admin.id, playerCount, mafiaCount]
+      'INSERT INTO mafia_games(owner_id,player_count,mafia_count,room_token) VALUES($1,$2,$3,$4) RETURNING id',
+      [req.admin.id, playerCount, mafiaCount, roomToken]
     );
 
     const gameId = created.rows[0].id;
@@ -827,6 +840,127 @@ app.get('/results', admin, async (req, res) => {
   });
 });
 
+
+app.get('/mafia-room/:roomToken', async (req, res, next) => {
+  try {
+    const roomToken = req.params.roomToken;
+    if (!/^[a-f0-9]{48}$/.test(roomToken)) {
+      return res.status(404).send('رابط الغرفة غير صالح.');
+    }
+
+    const result = await pool.query(
+      "SELECT id,player_count,status FROM mafia_games WHERE room_token=$1",
+      [roomToken]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).send('الغرفة غير موجودة.');
+    }
+
+    if (result.rows[0].status !== 'open') {
+      return res.status(400).send('هذه اللعبة مغلقة.');
+    }
+
+    res.set('Cache-Control', 'no-store');
+    res.render('mafia-room', { roomToken, error: null });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/mafia-room/:roomToken/draw', async (req, res, next) => {
+  const roomToken = req.params.roomToken;
+  const playerName = String(req.body.playerName || '').trim().replace(/\s+/g, ' ');
+
+  if (!/^[a-f0-9]{48}$/.test(roomToken)) {
+    return res.status(404).send('رابط الغرفة غير صالح.');
+  }
+
+  if (!playerName || playerName.length > 40) {
+    return res.status(400).send('اكتب اسماً صحيحاً لا يتجاوز 40 حرفاً.');
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const gameResult = await client.query(
+      "SELECT id,status FROM mafia_games WHERE room_token=$1 FOR UPDATE",
+      [roomToken]
+    );
+
+    if (!gameResult.rows.length || gameResult.rows[0].status !== 'open') {
+      await client.query('ROLLBACK');
+      return res.status(400).send('الغرفة غير موجودة أو اللعبة مغلقة.');
+    }
+
+    const gameId = gameResult.rows[0].id;
+    const draws = req.session.mafiaGroupDraws || {};
+    const savedToken = draws[roomToken];
+
+    if (savedToken) {
+      const previous = await client.query(
+        'SELECT role_key FROM mafia_game_players WHERE game_id=$1 AND draw_token=$2',
+        [gameId, savedToken]
+      );
+
+      if (previous.rows.length) {
+        await client.query('COMMIT');
+        res.set('Cache-Control', 'no-store');
+        return res.render('mafia-role', {
+          roleName: mafiaRoleNames[previous.rows[0].role_key]
+        });
+      }
+    }
+
+    const duplicate = await client.query(
+      'SELECT id FROM mafia_game_players WHERE game_id=$1 AND LOWER(player_name)=LOWER($2)',
+      [gameId, playerName]
+    );
+
+    if (duplicate.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).render('mafia-room', {
+        roomToken,
+        error: 'هذا الاسم سحب كرتاً من قبل. استخدم اسمك الذي أدخلته أول مرة.'
+      });
+    }
+
+    const available = await client.query(
+      'SELECT id FROM mafia_game_players WHERE game_id=$1 AND player_name IS NULL ORDER BY random() LIMIT 1 FOR UPDATE',
+      [gameId]
+    );
+
+    if (!available.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(400).send('اكتملت جميع عمليات السحب.');
+    }
+
+    const drawToken = crypto.randomBytes(24).toString('hex');
+
+    const assigned = await client.query(
+      'UPDATE mafia_game_players SET player_name=$1,draw_token=$2,drawn_at=CURRENT_TIMESTAMP WHERE id=$3 RETURNING role_key',
+      [playerName, drawToken, available.rows[0].id]
+    );
+
+    await client.query('COMMIT');
+
+    req.session.mafiaGroupDraws = {
+      ...draws,
+      [roomToken]: drawToken
+    };
+
+    res.set('Cache-Control', 'no-store');
+    res.render('mafia-role', {
+      roleName: mafiaRoleNames[assigned.rows[0].role_key]
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
 
 app.get('/mafia/:token', async (req, res, next) => {
   try {

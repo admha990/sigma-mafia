@@ -55,7 +55,35 @@
 <p>الحالة: <%= game.status === 'open' ? 'جاهزة' : game.status %></p>
 <p class="hint">هذه الرموز لا تعرض الأدوار. كل لاعب يرى دوره عند مسح رمزه الخاص.</p>
 
-<h3>إرسال رموز اللاعبين</h3>
+<h3>🎭 QR الغرفة — سحب الكروت الجماعي</h3>
+<p>امسح هذا الرمز لفتح الغرفة. كل لاعب يدخل اسمه ويسحب كرتاً سرياً.</p>
+<p>عدد الذين سحبوا: <strong><%= drawnCount %> من <%= game.player_count %></strong></p>
+<div class="panel">
+  <h4>اللاعبون الذين سحبوا كروتهم</h4>
+  <% const drawnPlayers = qr.filter(p => p.player_name); %>
+  <% if (drawnPlayers.length) { %>
+    <ul>
+      <% drawnPlayers.forEach(p => { %>
+        <li><%= p.player_name %> — <span style="color:#c9a34a">تم السحب</span></li>
+      <% }); %>
+    </ul>
+  <% } else { %>
+    <p>لم يسحب أي لاعب حتى الآن.</p>
+  <% } %>
+</div>
+<div class="qr">
+  <div id="mafia-room-qr"></div>
+  <button type="button" class="secondary" onclick="shareRoomQR(this)" data-id="mafia-room-qr">مشاركة QR الغرفة</button>
+</div>
+<script>
+new QRCode(document.getElementById('mafia-room-qr'), {
+  text: location.origin + '/mafia-room/<%= game.room_token %>',
+  width: 200,
+  height: 200
+});
+</script>
+<hr>
+<h3>إرسال رموز اللاعبين بالطريقة الفردية</h3>
 <%
 const pendingQR = qr.filter(q => !q.sent);
 const currentQR = pendingQR[0];
@@ -104,6 +132,26 @@ document.querySelector('form[action="/admin/mafia/create"]').addEventListener('s
     alert('اختَر بالضبط ' + mafiaCount.value + ' كروت مافيا.');
   }
 });
+
+async function shareRoomQR(button) {
+  const link = location.origin + '/mafia-room/<%= game ? game.room_token : "" %>';
+  const canvas = document.querySelector('#' + button.dataset.id + ' canvas');
+  try {
+    if (canvas && navigator.share && navigator.canShare) {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      const file = new File([blob], 'sigma-mafia-room.png', {type:'image/png'});
+      if (navigator.canShare({files:[file]})) {
+        try {
+          await navigator.share({files:[file], title:'SIGMA MAFIA', text:link});
+          return;
+        } catch(e) {
+          if (e.name === 'AbortError') return;
+        }
+      }
+    }
+  } catch(e) {}
+  location.href = 'https://wa.me/?text=' + encodeURIComponent(link);
+}
 
 async function shareMafiaQR(button) {
   const link = location.origin + '/mafia/' + button.dataset.token;
