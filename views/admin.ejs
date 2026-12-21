@@ -1,4 +1,9 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة الإدارة - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head><body><main class="wrap"><header><h1>SIGMA <span>MAFIA</span></h1><form method="post" action="/admin/logout"><button class="secondary">خروج</button></form></header><h2>لوحة الإدارة</h2><section class="panel"><h3>إنشاء جولة جديدة</h3><form method="post" action="/admin/round"><label>أسماء اللاعبين (14 اسماً، كل اسم بسطر)</label><textarea name="names" rows="14" placeholder="اللاعب 1&#10;اللاعب 2&#10;..." required></textarea><label>عدد رموز QR</label><input type="number" name="tokenCount" value="500" min="1" max="5000"><button type="submit">إنشاء الجولة وتوليد الرموز</button></form></section>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة الإدارة - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head><body><main class="wrap"><header><h1>SIGMA <span>MAFIA</span></h1><form method="post" action="/admin/logout"><button class="secondary">خروج</button></form></header><h2>لوحة الإدارة</h2><section class="panel"><h3>إنشاء جولة جديدة</h3><form method="post" action="/admin/round"><label>عدد اللاعبين</label>
+<select id="playerCount" required>
+<option value="8" >8 لاعبين</option><option value="9" >9 لاعبين</option><option value="10" >10 لاعبين</option><option value="11" >11 لاعبين</option><option value="12" >12 لاعبين</option><option value="13" >13 لاعبين</option><option value="14" selected>14 لاعبين</option>
+</select>
+<div id="playerFields" class="player-fields"></div>
+<textarea name="names" id="playerNames" hidden></textarea><label>عدد رموز QR</label><input type="number" name="tokenCount" value="500" min="1" max="5000"><button type="submit">إنشاء الجولة وتوليد الرموز</button></form></section>
 <% if(round){ %><section class="panel"><h3>الجولة الحالية #<%= round.id %></h3><p>الحالة: <strong><%= round.status==='open'?'التصويت مفتوح':round.status==='closed'?'مغلق':'تم كشف النتائج' %></strong></p><p>اللاعبون: <%= players.length %> — الرموز: <%= tokens.length %> — التصويتات: <%= stats.total %></p><% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %><form method="post" action="/admin/reveal"><label>أرقام مواقع المافيا الثلاثة (1 إلى 14)</label><input name="mafiaText" placeholder="مثلاً: 1, 5, 9" required><div class="hint">أدخل ثلاثة أرقام مختلفة حسب ترتيب أسماء اللاعبين.</div><button>تأكيد المافيا وكشف النتائج</button></form><% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
 <button type="button" class="secondary" onclick="shareQR(this)" data-token="<%= q.token %>" data-id="qr<%= i %>">مشاركة واتساب</button>
 <form method="post" action="/admin/token-sent">
@@ -6,6 +11,45 @@
 <button type="submit" class="secondary">تم الإرسال</button>
 </form><script>new QRCode(document.getElementById('qr<%= i %>'),{text:location.origin+'/vote/<%= q.token %>',width:130,height:130});</script></div><% }) %></div></section><% } %></main>
 <script>
+const playerCount = document.getElementById('playerCount');
+const playerFields = document.getElementById('playerFields');
+const playerNames = document.getElementById('playerNames');
+
+function renderPlayerFields() {
+  const count = Number(playerCount.value);
+  const oldNames = [...playerFields.querySelectorAll('input')].map(x => x.value);
+  playerFields.innerHTML = '';
+
+  for (let i = 0; i < count; i++) {
+    const box = document.createElement('div');
+    box.className = 'player-field';
+    const label = document.createElement('label');
+    label.textContent = 'اللاعب رقم ' + (i + 1);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 60;
+    input.placeholder = 'اكتب اسم اللاعب ' + (i + 1);
+    input.required = true;
+    input.value = oldNames[i] || '';
+    box.append(label, input);
+    playerFields.appendChild(box);
+  }
+}
+
+playerCount.addEventListener('change', renderPlayerFields);
+document.querySelector('form[action="/admin/round"]').addEventListener('submit', function(e) {
+  const inputs = [...playerFields.querySelectorAll('input')];
+  const names = inputs.map(x => x.value.trim());
+  if (names.some(x => !x) || new Set(names.map(x => x.toLowerCase())).size !== names.length) {
+    e.preventDefault();
+    alert('اكتب أسماء جميع اللاعبين وتأكد أنها مختلفة.');
+    return;
+  }
+  playerNames.value = names.join('\n');
+});
+
+renderPlayerFields();
+
 async function shareQR(button) {
   const link = location.origin + '/vote/' + button.dataset.token;
   const canvas = document.querySelector('#' + button.dataset.id + ' canvas');

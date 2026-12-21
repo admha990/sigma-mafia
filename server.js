@@ -168,10 +168,10 @@ app.post('/admin/round', admin, async (req, res) => {
     1, Math.min(5000, Number(req.body.tokenCount) || 500)
   );
 
-  if (names.length !== 14 ||
-      new Set(names.map(x => x.toLowerCase())).size !== 14) {
+  if (names.length < 8 || names.length > 14 ||
+      new Set(names.map(x => x.toLowerCase())).size !== names.length) {
     return res.status(400).send(
-      'يجب إدخال 14 اسماً مختلفاً بالضبط. ارجع للوحة الإدارة.'
+      'يجب إدخال 8 إلى 14 اسماً مختلفاً. ارجع للوحة الإدارة.'
     );
   }
 
@@ -233,8 +233,8 @@ app.post('/admin/reveal', admin, async (req, res) => {
 
   if (positions.length !== 3 ||
       new Set(positions).size !== 3 ||
-      positions.some(x => !Number.isInteger(x) || x < 0 || x > 13)) {
-    return res.status(400).send('أدخل ثلاثة أرقام مختلفة من 1 إلى 14.');
+      positions.some(x => !Number.isInteger(x) || x < 0)) {
+    return res.status(400).send('أدخل ثلاثة أرقام مختلفة ضمن عدد اللاعبين.');
   }
 
   const client = await pool.connect();
@@ -246,8 +246,8 @@ app.post('/admin/reveal', admin, async (req, res) => {
       [r.id]
     );
 
-    if (p.rows.length !== 14) {
-      throw new Error('عدد اللاعبين ليس 14');
+    if (p.rows.length < 8 || p.rows.length > 14 || positions.some(x => x >= p.rows.length)) {
+      throw new Error('عدد اللاعبين يجب أن يكون من 8 إلى 14، ومواقع المافيا ضمن العدد.');
     }
 
     const mafiaIds = positions.map(i => p.rows[i].id);
