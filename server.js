@@ -321,6 +321,17 @@ const mafiaRoleNames = {
   citizen: 'مواطن صالح'
 };
 
+const mafiaRoleImages = {
+  mafia_boss: 'mafia-boss.jpg',
+  mafia_sniper: 'mafia-sniper.jpg',
+  mafia_silencer: 'mafia-silencer.jpg',
+  mafia_reserve: 'mafia-reserve.jpg',
+  righteous_boss: 'righteous-sheikh.jpg',
+  doctor: 'righteous-doctor.jpg',
+  righteous_child: 'righteous-child.jpg',
+  citizen: 'good-citizen.jpg'
+};
+
 app.get('/admin/mafia', admin, async (req, res, next) => {
   try {
     const result = await pool.query(
@@ -912,8 +923,10 @@ app.post('/mafia-room/:roomToken/draw', async (req, res, next) => {
       if (previous.rows.length) {
         await client.query('COMMIT');
         res.set('Cache-Control', 'no-store');
+        const roleKey = previous.rows[0].role_key;
         return res.render('mafia-role', {
-          roleName: mafiaRoleNames[previous.rows[0].role_key]
+          roleName: mafiaRoleNames[roleKey],
+          roleImage: mafiaRoleImages[roleKey]
         });
       }
     }
@@ -956,8 +969,10 @@ app.post('/mafia-room/:roomToken/draw', async (req, res, next) => {
     };
 
     res.set('Cache-Control', 'no-store');
+    const roleKey = assigned.rows[0].role_key;
     res.render('mafia-role', {
-      roleName: mafiaRoleNames[assigned.rows[0].role_key]
+      roleName: mafiaRoleNames[roleKey],
+      roleImage: mafiaRoleImages[roleKey]
     });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
