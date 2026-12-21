@@ -7,6 +7,13 @@ const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 const path = require('path');
 const multer = require('multer');
+const webauthnPromise = import('@simplewebauthn/server');
+const webauthnConfig = {
+  rpName: 'SIGMA MAFIA',
+  rpID: process.env.WEBAUTHN_RP_ID || 'sigma-mafia-852r.onrender.com',
+  origin: process.env.WEBAUTHN_ORIGIN || 'https://sigma-mafia-852r.onrender.com'
+};
+
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -74,6 +81,20 @@ async function initDB() {
   await pool.query("ALTER TABLE admins ADD COLUMN IF NOT EXISTS age INTEGER");
   await pool.query("ALTER TABLE admins ADD COLUMN IF NOT EXISTS photo_data BYTEA");
   await pool.query("ALTER TABLE admins ADD COLUMN IF NOT EXISTS photo_type TEXT");
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS admin_passkeys (
+      id SERIAL PRIMARY KEY,
+      admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+      credential_id TEXT NOT NULL UNIQUE,
+      public_key BYTEA NOT NULL,
+      counter BIGINT NOT NULL DEFAULT 0,
+      transports TEXT[] NOT NULL DEFAULT '{}',
+      device_type TEXT,
+      backed_up BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
   await pool.query('ALTER TABLE rounds ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES admins(id)');
   const superEmail = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
   const superName = (process.env.SUPER_ADMIN_NAME || 'المشرف الرئيسي').trim();
@@ -141,6 +162,7 @@ async function initDB() {
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.set("trust proxy", 1);
@@ -443,6 +465,197 @@ app.post('/admin/mafia/sent', admin, async (req, res) => {
     [req.body.token, req.admin.id]
   );
   res.redirect('/admin/mafia');
+});
+
+
+app.post('/admin/passkeys/register-options', admin, async (req, res, next) => {
+  try {
+    const wa = await webauthnPromise;
+    const existing = await pool.query(
+      'SELECT credential_id, transports FROM admin_passkeys WHERE admin_id=$1',
+      [req.admin.id]
+    );
+
+    const options = await wa.generateRegistrationOptions({
+      rpName: webauthnConfig.rpName,
+      rpID: webauthnConfig.rpID,
+      userID: new TextEncoder().encode(String(req.admin.id)),
+      userName: req.admin.email,
+      userDisplayName: req.admin.name,
+      attestationType: 'none',
+      authenticatorSelection: {
+        residentKey: 'preferred',
+        userVerification: 'required'
+      },
+      excludeCredentials: existing.rows.map(item => ({
+        id: item.credential_id,
+        transports: item.transports
+      }))
+    });
+
+    req.session.passkeyRegisterChallenge = options.challenge;
+    req.session.passkeyRegisterAdminId = req.admin.id;
+    res.json(options);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/admin/passkeys/register-verify', admin, async (req, res, next) => {
+  try {
+    if (req.session.passkeyRegisterAdminId !== req.admin.id ||
+        !req.session.passkeyRegisterChallenge) {
+      return res.status(400).json({ error: 'انتهت صلاحية التسجيل. حاول مرة أخرى.' });
+    }
+
+    const wa = await webauthnPromise;
+    const verification = await wa.verifyRegistrationResponse({
+      response: req.body,
+      expectedChallenge: req.session.passkeyRegisterChallenge,
+      expectedOrigin: webauthnConfig.origin,
+      expectedRPID: webauthnConfig.rpID,
+      requireUserVerification: true
+    });
+
+    delete req.session.passkeyRegisterChallenge;
+    delete req.session.passkeyRegisterAdminId;
+
+    if (!verification.verified || !verification.registrationInfo) {
+      return res.status(400).json({ error: 'تعذر التحقق من البصمة.' });
+    }
+
+    const credential = verification.registrationInfo.credential;
+
+    await pool.query(
+      'INSERT INTO admin_passkeys (admin_id,credential_id,public_key,counter,transports,device_type,backed_up) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (credential_id) DO NOTHING',
+      [
+        req.admin.id,
+        credential.id,
+        Buffer.from(credential.publicKey),
+        credential.counter,
+        credential.transports || [],
+        verification.registrationInfo.credentialDeviceType || null,
+        verification.registrationInfo.credentialBackedUp || false
+      ]
+    );
+
+    res.json({ verified: true, message: 'تم تسجيل مفتاح الدخول بنجاح.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/admin/passkeys/login-options', async (req, res, next) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: 'أدخل البريد الإلكتروني أولاً.' });
+    }
+
+    const userResult = await pool.query(
+      'SELECT id,status FROM admins WHERE email=$1',
+      [email]
+    );
+    const user = userResult.rows[0];
+
+    if (!user || user.status !== 'approved') {
+      return res.status(400).json({ error: 'الحساب غير موجود أو غير موافق عليه.' });
+    }
+
+    const credentials = await pool.query(
+      'SELECT credential_id,transports FROM admin_passkeys WHERE admin_id=$1',
+      [user.id]
+    );
+
+    if (!credentials.rows.length) {
+      return res.status(400).json({ error: 'لم يتم تسجيل مفتاح دخول لهذا الحساب.' });
+    }
+
+    const wa = await webauthnPromise;
+    const options = await wa.generateAuthenticationOptions({
+      rpID: webauthnConfig.rpID,
+      userVerification: 'required',
+      allowCredentials: credentials.rows.map(item => ({
+        id: item.credential_id,
+        transports: item.transports
+      }))
+    });
+
+    req.session.passkeyLoginChallenge = options.challenge;
+    req.session.passkeyLoginAdminId = user.id;
+    res.json(options);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/admin/passkeys/login-verify', async (req, res, next) => {
+  try {
+    const adminId = req.session.passkeyLoginAdminId;
+    const challenge = req.session.passkeyLoginChallenge;
+
+    if (!adminId || !challenge) {
+      return res.status(400).json({ error: 'انتهت صلاحية المحاولة. حاول مرة أخرى.' });
+    }
+
+    const result = await pool.query(
+      'SELECT * FROM admin_passkeys WHERE admin_id=$1 AND credential_id=$2',
+      [adminId, req.body.id]
+    );
+    const saved = result.rows[0];
+
+    if (!saved) {
+      return res.status(400).json({ error: 'مفتاح الدخول غير معروف لهذا الحساب.' });
+    }
+
+    const wa = await webauthnPromise;
+    const verification = await wa.verifyAuthenticationResponse({
+      response: req.body,
+      expectedChallenge: challenge,
+      expectedOrigin: webauthnConfig.origin,
+      expectedRPID: webauthnConfig.rpID,
+      credential: {
+        id: saved.credential_id,
+        publicKey: new Uint8Array(saved.public_key),
+        counter: Number(saved.counter),
+        transports: saved.transports
+      },
+      requireUserVerification: true
+    });
+
+    delete req.session.passkeyLoginChallenge;
+    delete req.session.passkeyLoginAdminId;
+
+    if (!verification.verified) {
+      return res.status(401).json({ error: 'فشل التحقق من مفتاح الدخول.' });
+    }
+
+    const userResult = await pool.query(
+      "SELECT id,status FROM admins WHERE id=$1",
+      [adminId]
+    );
+    const user = userResult.rows[0];
+
+    if (!user || user.status !== 'approved') {
+      return res.status(403).json({ error: 'الحساب غير موافق عليه.' });
+    }
+
+    await pool.query(
+      'UPDATE admin_passkeys SET counter=$1 WHERE id=$2',
+      [verification.authenticationInfo.newCounter, saved.id]
+    );
+
+    req.session.regenerate(error => {
+      if (error) return next(error);
+      req.session.adminId = user.id;
+      req.session.save(saveError => {
+        if (saveError) return next(saveError);
+        res.json({ verified: true, redirect: '/admin' });
+      });
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 

@@ -49,6 +49,46 @@ onerror="this.style.display='none'">
 <button type="submit">حفظ التعديلات</button>
 </form>
 
+
+<div style="margin-top:22px;padding:16px;border:1px solid #c5a45b;border-radius:12px">
+  <h3>الدخول بالبصمة</h3>
+  <p class="muted">فعّل الدخول بالبصمة أو قفل الشاشة على هذا الجهاز.</p>
+  <button type="button" id="enablePasskey">تفعيل البصمة لهذا الجهاز</button>
+  <p id="passkeyStatus" role="status"></p>
+</div>
+<script src="/webauthn-browser.js"></script>
+<script>
+document.getElementById('enablePasskey').addEventListener('click', async () => {
+  const status = document.getElementById('passkeyStatus');
+  const button = document.getElementById('enablePasskey');
+  try {
+    if (!window.SimpleWebAuthnBrowser) throw new Error('مكتبة البصمة غير متاحة');
+    if (!window.PublicKeyCredential) throw new Error('هذا المتصفح لا يدعم البصمة');
+    button.disabled = true;
+    status.textContent = 'جارٍ تجهيز التسجيل...';
+    const optionsResponse = await fetch('/admin/passkeys/register-options', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({})
+    });
+    const options = await optionsResponse.json();
+    if (!optionsResponse.ok) throw new Error(options.error || 'تعذر تجهيز التسجيل');
+    const credential = await SimpleWebAuthnBrowser.startRegistration({optionsJSON: options});
+    const verifyResponse = await fetch('/admin/passkeys/register-verify', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(credential)
+    });
+    const result = await verifyResponse.json();
+    if (!verifyResponse.ok) throw new Error(result.error || 'فشل تسجيل البصمة');
+    status.textContent = 'تم تفعيل الدخول بالبصمة بنجاح على هذا الجهاز.';
+  } catch (error) {
+    status.textContent = error.message || 'حدث خطأ أثناء تسجيل البصمة';
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
 <form method="post" action="/admin/logout" style="margin-top:16px">
 <button class="secondary" type="submit">تسجيل الخروج</button>
 </form>

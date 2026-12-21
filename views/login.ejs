@@ -38,6 +38,44 @@ function toggleLoginPassword() {
 
 <button type="submit">دخول</button>
 </form>
+<button type="button" id="passkeyLogin" class="secondary" style="margin-top:12px">الدخول بالبصمة</button>
+<p id="passkeyLoginStatus" role="status"></p>
+<script src="/webauthn-browser.js"></script>
+<script>
+document.getElementById('passkeyLogin').addEventListener('click', async () => {
+  const status = document.getElementById('passkeyLoginStatus');
+  const button = document.getElementById('passkeyLogin');
+  try {
+    if (!window.SimpleWebAuthnBrowser) throw new Error('مكتبة البصمة غير متاحة');
+    if (!window.PublicKeyCredential) throw new Error('هذا المتصفح لا يدعم البصمة');
+    const email = document.querySelector('input[name="email"]').value.trim();
+    if (!email) throw new Error('اكتب البريد الإلكتروني أولاً');
+    button.disabled = true;
+    status.textContent = 'جارٍ البحث عن بصمتك...';
+    const optionsResponse = await fetch('/admin/passkeys/login-options', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({email})
+    });
+    const options = await optionsResponse.json();
+    if (!optionsResponse.ok) throw new Error(options.error || 'لا يوجد مفتاح دخول مسجل لهذا الحساب');
+    const credential = await SimpleWebAuthnBrowser.startAuthentication({optionsJSON: options});
+    const verifyResponse = await fetch('/admin/passkeys/login-verify', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(credential)
+    });
+    const result = await verifyResponse.json();
+    if (!verifyResponse.ok) throw new Error(result.error || 'تعذر الدخول بالبصمة');
+    window.location.href = result.redirect || '/admin';
+  } catch (error) {
+    status.textContent = error.message || 'حدث خطأ أثناء الدخول بالبصمة';
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+
 
 <p>ليس لديك حساب؟ <a href="/admin/register">سجّل كمشرف جديد</a></p>
 </main>
