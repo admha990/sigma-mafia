@@ -410,6 +410,88 @@ app.post('/vote/:token', async (req, res) => {
   res.render('message', { title: 'تم تسجيل تصويتك', message });
 });
 
+app.get('/results/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(404).send('النتائج غير موجودة');
+  }
+
+  const result = await pool.query(
+    "SELECT * FROM rounds WHERE id=$1 AND status='revealed'",
+    [id]
+  );
+  const r = result.rows[0];
+
+  if (!r) {
+    return res.status(404).render('message', {
+      title: 'النتائج غير متاحة',
+      message: 'ستظهر النتائج بعد إغلاق التصويت وكشف المافيا.'
+    });
+  }
+
+  const players = await pool.query(
+    'SELECT id,name,is_mafia FROM players WHERE round_id=$1 ORDER BY id',
+    [id]
+  );
+
+  const votes = await pool.query(
+    'SELECT voter_name,picks,correct FROM votes WHERE round_id=$1 ORDER BY id',
+    [id]
+  );
+
+  const base = (process.env.BASE_URL ||
+    `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+
+  res.render('results', {
+    round: r,
+    players: players.rows,
+    votes: votes.rows,
+    publicUrl: base + '/results/' + id,
+    publicView: true
+  });
+});
+
+app.get('/results/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(404).send('النتائج غير موجودة');
+  }
+
+  const result = await pool.query(
+    "SELECT * FROM rounds WHERE id=$1 AND status='revealed'",
+    [id]
+  );
+  const r = result.rows[0];
+
+  if (!r) {
+    return res.status(404).render('message', {
+      title: 'النتائج غير متاحة',
+      message: 'ستظهر النتائج بعد إغلاق التصويت وكشف المافيا.'
+    });
+  }
+
+  const players = await pool.query(
+    'SELECT id,name,is_mafia FROM players WHERE round_id=$1 ORDER BY id',
+    [id]
+  );
+
+  const votes = await pool.query(
+    'SELECT voter_name,picks,correct FROM votes WHERE round_id=$1 ORDER BY id',
+    [id]
+  );
+
+  const base = (process.env.BASE_URL ||
+    `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+
+  res.render('results', {
+    round: r,
+    players: players.rows,
+    votes: votes.rows,
+    publicUrl: base + '/results/' + id,
+    publicView: true
+  });
+});
+
 app.get('/results', admin, async (req, res) => {
   const r = await currentRound();
 

@@ -5,35 +5,116 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>نتائج SIGMA MAFIA</title>
 <link rel="stylesheet" href="/style.css">
+<style>
+.results-header{text-align:center;padding:20px 0}
+.result-voter{background:#171511;border:1px solid #66512c;border-radius:12px;margin:12px 0;overflow:hidden}
+.result-voter summary{padding:16px;color:#e6c477;cursor:pointer;font-weight:700}
+.result-details{padding:15px;border-top:1px solid #51452e}
+.winner{color:#e6c477;border-color:#b58a40}
+.prize{display:inline-block;padding:5px 12px;border-radius:8px;background:#302514;color:#f1ce7d}
+.share-buttons{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:20px 0}
+.share-buttons button{flex:1;min-width:130px}
+.stat{background:#191713;border:1px solid #51452e;border-radius:10px;padding:12px;text-align:center}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(max-width:500px){.stats{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
 <main class="wrap">
-<h1>نتائج الجولة #<%= round.id %></h1>
-<h2>المافيا</h2>
+
+<div class="results-header">
+<p class="eyebrow">SIGMA MAFIA</p>
+<h1>نتائج الجولة <span>#<%= round.id %></span></h1>
+<p class="muted">Trust No One. Find The Mafia.</p>
+</div>
+
+<section class="panel">
+<h2>كشف المافيا</h2>
 <div class="players">
 <% players.filter(p=>p.is_mafia).forEach(p=>{ %>
 <div class="player mafia"><%= p.name %></div>
 <% }) %>
 </div>
-<h2>نتائج المصوّتين</h2>
-<% let full=0,two=0,less=0; votes.forEach(v=>{if(v.correct===3)full++;else if(v.correct===2)two++;else less++;}); %>
-<p>عرفوا الثلاثة: <strong><%= full %></strong></p>
-<p>عرفوا اثنين: <strong><%= two %></strong></p>
-<p>أقل من اثنين: <strong><%= less %></strong></p>
-<% votes.forEach(v=>{ %>
-<div class="player">
-<strong>اسم المصوّت: <%= v.voter_name || 'غير مسجل' %></strong>
-<p>إجاباته:
-<% const ids = JSON.parse(v.picks); %>
-<%= ids.map(id => { const p=players.find(x=>Number(x.id)===Number(id)); return p ? p.name : '؟'; }).join('، ') %>
-</p>
-<p>الإجابات الصحيحة: <strong><%= v.correct %> من 3</strong></p>
-<p>الجائزة:
-<strong><%= v.correct===3 ? '5 دنانير' : v.correct===2 ? 'كوب سحلب' : 'لا يوجد' %></strong>
-</p>
+</section>
+
+<% let full=0,two=0,less=0;
+votes.forEach(v=>{if(v.correct===3)full++;else if(v.correct===2)two++;else less++;}); %>
+
+<section class="panel">
+<h2>ملخص النتائج</h2>
+<div class="stats">
+<div class="stat">
+<strong><%= full %></strong>
+<p>فازوا بـ 5 دنانير</p>
+</div>
+<div class="stat">
+<strong><%= two %></strong>
+<p>فازوا بكوب سحلب</p>
+</div>
+<div class="stat">
+<strong><%= votes.length %></strong>
+<p>إجمالي المصوّتين</p>
+</div>
+</div>
+</section>
+
+<section class="panel">
+<h2>المصوّتون والفائزون</h2>
+<p class="hint">اضغط على اسم أي مصوّت لعرض اختياراته وجائزته.</p>
+
+<% votes.forEach((v,i)=>{ 
+const ids=JSON.parse(v.picks);
+const selected=ids.map(id=>players.find(p=>Number(p.id)===Number(id))).filter(Boolean);
+const prize=v.correct===3?'5 دنانير':v.correct===2?'كوب سحلب':'لا يوجد';
+%>
+
+<details class="result-voter <%= v.correct>=2?'winner':'' %>">
+<summary>
+<%= i+1 %>. <%= v.voter_name || 'غير مسجل' %>
+ — <%= v.correct %> من 3
+<% if(v.correct===3){ %> 🏆 <% } else if(v.correct===2){ %> ⭐ <% } %>
+</summary>
+<div class="result-details">
+<p>اختياراته:</p>
+<% selected.forEach(p=>{ %>
+<div class="player <%= p.is_mafia?'mafia':'' %>">
+<%= p.name %>
+<%= p.is_mafia?'✓ مافيا':'✗ ليس مافيا' %>
 </div>
 <% }) %>
-<a class="button" href="/admin">رجوع للإدارة</a>
+<p>الإجابات الصحيحة: <strong><%= v.correct %> من 3</strong></p>
+<p>الجائزة: <span class="prize"><%= prize %></span></p>
+</div>
+</details>
+<% }) %>
+</section>
+
+<div class="share-buttons">
+<button type="button" onclick="shareResults()">مشاركة النتائج</button>
+<button type="button" class="secondary" onclick="shareWhatsApp()">مشاركة واتساب</button>
+</div>
+
+<a class="button" href="/admin">لوحة الإدارة</a>
+
 </main>
+
+<script>
+const resultsUrl = window.location.origin + '/results/' + <%= round.id %>;
+const shareText = 'نتائج جولة SIGMA MAFIA رقم <%= round.id %> 🏆\\nشاهد الفائزين والنتائج هنا: ' + resultsUrl;
+
+async function shareResults(){
+  if(navigator.share){
+    try{
+      await navigator.share({title:'SIGMA MAFIA - النتائج',text:shareText,url:resultsUrl});
+    }catch(e){}
+  }else{
+    window.open('https://wa.me/?text='+encodeURIComponent(shareText),'_blank');
+  }
+}
+
+function shareWhatsApp(){
+  window.open('https://wa.me/?text='+encodeURIComponent(shareText),'_blank');
+}
+</script>
 </body>
 </html>
