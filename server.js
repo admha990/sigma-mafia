@@ -197,12 +197,15 @@ app.post('/admin/round', admin, async (req, res) => {
       );
     }
 
-    for (let i = 0; i < tokenCount; i++) {
-      await client.query(
-        'INSERT INTO tokens(round_id,token) VALUES ($1,$2)',
-        [id, crypto.randomBytes(18).toString('hex')]
-      );
-    }
+    const tokenValues = Array.from(
+      { length: tokenCount },
+      () => crypto.randomBytes(18).toString('hex')
+    );
+
+    await client.query(
+      'INSERT INTO tokens(round_id,token) SELECT $1, unnest($2::text[])',
+      [id, tokenValues]
+    );
 
     await client.query('COMMIT');
     res.redirect('/admin');
