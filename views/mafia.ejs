@@ -18,31 +18,95 @@
 
 <section class="panel">
 <form method="post" action="/admin/mafia/create">
-<label>عدد اللاعبين</label>
-<select name="playerCount" id="playerCount" required>
-<% for(let n=10;n<=15;n++){ %>
-<option value="<%= n %>"><%= n %> لاعبين</option>
-<% } %>
-</select>
 
-<label>عدد المافيا</label>
-<select name="mafiaCount" id="mafiaCount" required>
-<option value="3">3 مافيا</option>
-<option value="4">4 مافيا</option>
-</select>
+<h3 class="setup-heading">👥 اختر عدد اللاعبين</h3>
+<div class="player-count-options">
 
-<h3>كروت المافيا — اختر العدد المطلوب</h3>
-<label><input type="checkbox" name="roleKeys" value="mafia_boss"> شيخ المافيا</label>
-<label><input type="checkbox" name="roleKeys" value="mafia_sniper"> مافيا القناص</label>
-<label><input type="checkbox" name="roleKeys" value="mafia_silencer"> مافيا التسكيت</label>
-<label><input type="checkbox" name="roleKeys" value="mafia_reserve"> مافيا الاحتياط</label>
+<label class="count-option">
+<input type="radio" name="playerCount" value="10" checked>
+<span>10</span>
+<small>لاعب</small>
+</label>
+<label class="count-option">
+<input type="radio" name="playerCount" value="11" >
+<span>11</span>
+<small>لاعب</small>
+</label>
+<label class="count-option">
+<input type="radio" name="playerCount" value="12" >
+<span>12</span>
+<small>لاعب</small>
+</label>
+<label class="count-option">
+<input type="radio" name="playerCount" value="13" >
+<span>13</span>
+<small>لاعب</small>
+</label>
+<label class="count-option">
+<input type="radio" name="playerCount" value="14" >
+<span>14</span>
+<small>لاعب</small>
+</label>
+<label class="count-option">
+<input type="radio" name="playerCount" value="15" >
+<span>15</span>
+<small>لاعب</small>
+</label>
+</div>
 
-<h3>كروت الصالحين الخاصة — اختيارية</h3>
-<label><input type="checkbox" name="roleKeys" value="righteous_boss"> شيخ الصالحين</label>
-<label><input type="checkbox" name="roleKeys" value="doctor"> طبيب الصالحين</label>
-<label><input type="checkbox" name="roleKeys" value="righteous_child"> ولد صالح</label>
+<h3 class="setup-heading">🎭 كروت المافيا</h3>
+<div class="role-grid">
+  <div class="role-card mafia-card">
+    <span class="role-symbol">👑</span>
+    <strong>شيخ المافيا</strong>
+    <span class="role-required">إجباري</span>
+  </div>
+  <div class="role-card mafia-card">
+    <span class="role-symbol">🎯</span>
+    <strong>مافيا القناص</strong>
+    <span class="role-required">إجباري</span>
+  </div>
+  <div class="role-card mafia-card">
+    <span class="role-symbol">🤫</span>
+    <strong>مافيا التسكيت</strong>
+    <span class="role-required">إجباري</span>
+  </div>
+  <label class="role-card reserve-card">
+    <input type="checkbox" name="roleKeys" value="mafia_reserve" id="reserveOption">
+    <span class="role-symbol">🃏</span>
+    <strong>مافيا الاحتياط</strong>
+    <span class="role-optional">اختياري — اضغط للإضافة</span>
+  </label>
+</div>
 
-<p class="hint">كل دور خاص نسخة واحدة فقط، وباقي الكروت تُستكمل تلقائياً بمواطن صالح.</p>
+<h3 class="setup-heading">🛡️ كروت الصالحين</h3>
+<div class="role-grid">
+  <div class="role-card righteous-card">
+    <span class="role-symbol">🛡️</span>
+    <strong>شيخ الصالحين</strong>
+    <span class="role-required">إجباري</span>
+  </div>
+  <div class="role-card righteous-card">
+    <span class="role-symbol">💊</span>
+    <strong>طبيب الصالحين</strong>
+    <span class="role-required">إجباري</span>
+  </div>
+  <div class="role-card righteous-card">
+    <span class="role-symbol">🧒</span>
+    <strong>ولد صالح</strong>
+    <span class="role-required">إجباري</span>
+  </div>
+</div>
+
+<div class="game-summary">
+  <h3>📋 ملخص اللعبة</h3>
+  <div class="summary-row"><span>عدد اللاعبين</span><strong id="sumPlayers">10</strong></div>
+  <div class="summary-row"><span>عدد المافيا</span><strong id="sumMafia">3</strong></div>
+  <div class="summary-row"><span>كروت الصالحين الخاصة</span><strong>3</strong></div>
+  <div class="summary-row"><span>المواطنون الصالحون</span><strong id="sumCitizens">4</strong></div>
+</div>
+
+<p class="hint">الكروت الأساسية إجبارية، ومافيا الاحتياط وحدها اختيارية. باقي الكروت تُوزّع تلقائياً كمواطن صالح.</p>
 <button type="submit">إنشاء اللعبة وتوزيع الكروت</button>
 </form>
 </section>
@@ -88,16 +152,22 @@ new QRCode(document.getElementById('mafia-room-qr'), {
 </main>
 
 <script>
-const mafiaChecks = [...document.querySelectorAll('input[name="roleKeys"]')].slice(0,4);
-const mafiaCount = document.getElementById('mafiaCount');
+const playerOptions = document.querySelectorAll('input[name="playerCount"]');
+const reserveOption = document.getElementById('reserveOption');
 
-document.querySelector('form[action="/admin/mafia/create"]').addEventListener('submit', function(e) {
-  const selected = mafiaChecks.filter(x => x.checked).length;
-  if (selected !== Number(mafiaCount.value)) {
-    e.preventDefault();
-    alert('اختَر بالضبط ' + mafiaCount.value + ' كروت مافيا.');
-  }
-});
+function updateGameSummary() {
+  const selected = document.querySelector('input[name="playerCount"]:checked');
+  const players = Number(selected ? selected.value : 10);
+  const reserve = reserveOption.checked ? 1 : 0;
+
+  document.getElementById('sumPlayers').textContent = players;
+  document.getElementById('sumMafia').textContent = 3 + reserve;
+  document.getElementById('sumCitizens').textContent = players - 6 - reserve;
+}
+
+playerOptions.forEach(option => option.addEventListener('change', updateGameSummary));
+reserveOption.addEventListener('change', updateGameSummary);
+updateGameSummary();
 
 async function shareRoomQR(button) {
   const link = location.origin + '/mafia-room/<%= game ? game.room_token : "" %>';

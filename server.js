@@ -347,25 +347,26 @@ app.get('/admin/mafia', admin, async (req, res, next) => {
 
 app.post('/admin/mafia/create', admin, async (req, res, next) => {
   const playerCount = Number(req.body.playerCount);
-  const mafiaCount = Number(req.body.mafiaCount);
-  const allowedMafia = ['mafia_boss','mafia_sniper','mafia_silencer','mafia_reserve'];
-  const allowedSpecial = ['righteous_boss','doctor','righteous_child'];
-  const selected = [...new Set([].concat(req.body.roleKeys || []))];
+  const reserveSelected = [].concat(req.body.roleKeys || []).includes('mafia_reserve');
 
-  const mafiaRoles = selected.filter(x => allowedMafia.includes(x));
-  const specialRoles = selected.filter(x => allowedSpecial.includes(x));
+  const mafiaCount = reserveSelected ? 4 : 3;
 
-  if (
-    !Number.isInteger(playerCount) || playerCount < 10 || playerCount > 15 ||
-    ![3,4].includes(mafiaCount) ||
-    selected.length !== mafiaRoles.length + specialRoles.length ||
-    mafiaRoles.length !== mafiaCount ||
-    selected.length > playerCount
-  ) {
-    return res.status(400).send('تحقق من عدد اللاعبين والكروت المختارة.');
+  if (!Number.isInteger(playerCount) || playerCount < 10 || playerCount > 15) {
+    return res.status(400).send('عدد اللاعبين يجب أن يكون بين 10 و15.');
   }
 
-  const roles = [...selected];
+  const mandatoryRoles = [
+    'mafia_boss',
+    'mafia_sniper',
+    'mafia_silencer',
+    'righteous_boss',
+    'doctor',
+    'righteous_child'
+  ];
+
+  const roles = [...mandatoryRoles];
+  if (reserveSelected) roles.push('mafia_reserve');
+
   while (roles.length < playerCount) roles.push('citizen');
 
   for (let i = roles.length - 1; i > 0; i--) {
