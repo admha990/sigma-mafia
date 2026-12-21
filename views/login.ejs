@@ -20,7 +20,21 @@
 <input type="email" name="email" required>
 
 <label>كلمة المرور</label>
-<input type="password" name="password" required>
+<div style="position:relative">
+<input id="loginPassword" type="password" name="password" required style="padding-left:50px">
+<button type="button" onclick="toggleLoginPassword()" aria-label="إظهار أو إخفاء كلمة المرور" style="position:absolute;left:8px;top:50%;transform:translateY(-50%);background:transparent;border:0;padding:8px;color:#c9a34a;cursor:pointer">
+<span id="passwordEye">👁</span>
+</button>
+</div>
+<script>
+function toggleLoginPassword() {
+  const input = document.getElementById('loginPassword');
+  const eye = document.getElementById('passwordEye');
+  const visible = input.type === 'password';
+  input.type = visible ? 'text' : 'password';
+  eye.textContent = visible ? '🙈' : '👁';
+}
+</script>
 
 <button type="submit">دخول</button>
 </form>
