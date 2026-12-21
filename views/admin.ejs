@@ -1,10 +1,10 @@
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة الإدارة - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head><body><main class="wrap"><header><h1>SIGMA <span>MAFIA</span></h1><form method="post" action="/admin/logout"><button class="secondary">خروج</button></form></header><h2>لوحة الإدارة</h2><section class="panel"><h3>إنشاء جولة جديدة</h3><form method="post" action="/admin/round"><label>عدد اللاعبين</label>
 <select id="playerCount" required>
-<option value="8" >8 لاعبين</option><option value="9" >9 لاعبين</option><option value="10" >10 لاعبين</option><option value="11" >11 لاعبين</option><option value="12" >12 لاعبين</option><option value="13" >13 لاعبين</option><option value="14" selected>14 لاعبين</option>
+<option value="8" <%= players.length === 8 ? 'selected' : (!players.length && 8 === 14 ? 'selected' : '') %>>8 لاعبين</option><option value="9" <%= players.length === 9 ? 'selected' : (!players.length && 9 === 14 ? 'selected' : '') %>>9 لاعبين</option><option value="10" <%= players.length === 10 ? 'selected' : (!players.length && 10 === 14 ? 'selected' : '') %>>10 لاعبين</option><option value="11" <%= players.length === 11 ? 'selected' : (!players.length && 11 === 14 ? 'selected' : '') %>>11 لاعبين</option><option value="12" <%= players.length === 12 ? 'selected' : (!players.length && 12 === 14 ? 'selected' : '') %>>12 لاعبين</option><option value="13" <%= players.length === 13 ? 'selected' : (!players.length && 13 === 14 ? 'selected' : '') %>>13 لاعبين</option><option value="14" <%= players.length === 14 ? 'selected' : (!players.length && 14 === 14 ? 'selected' : '') %>>14 لاعبين</option>
 </select>
 <div id="playerFields" class="player-fields"></div>
 <textarea name="names" id="playerNames" hidden></textarea><label>عدد رموز QR</label><input type="number" name="tokenCount" value="500" min="1" max="5000"><button type="submit">إنشاء الجولة وتوليد الرموز</button></form></section>
-<% if(round){ %><section class="panel"><h3>الجولة الحالية #<%= round.id %></h3><p>الحالة: <strong><%= round.status==='open'?'التصويت مفتوح':round.status==='closed'?'مغلق':'تم كشف النتائج' %></strong></p><p>اللاعبون: <%= players.length %> — الرموز: <%= tokens.length %> — التصويتات: <%= stats.total %></p><% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %><form method="post" action="/admin/reveal"><label>أرقام مواقع المافيا الثلاثة (1 إلى 14)</label><input name="mafiaText" placeholder="مثلاً: 1, 5, 9" required><div class="hint">أدخل ثلاثة أرقام مختلفة حسب ترتيب أسماء اللاعبين.</div><button>تأكيد المافيا وكشف النتائج</button></form><% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
+<% if(round){ %><section class="panel"><h3>الجولة الحالية #<%= round.id %></h3><p>الحالة: <strong><%= round.status==='open'?'التصويت مفتوح':round.status==='closed'?'مغلق':'تم كشف النتائج' %></strong></p><p>اللاعبون: <%= players.length %> — الرموز: <%= tokens.length %> — التصويتات: <%= stats.total %></p><% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %><form method="post" action="/admin/reveal"><label>أرقام مواقع المافيا الثلاثة (1 إلى <%= players.length %>)</label><input name="mafiaText" placeholder="مثلاً: 1, 5, 9" required><div class="hint">أدخل ثلاثة أرقام مختلفة حسب ترتيب أسماء اللاعبين.</div><button>تأكيد المافيا وكشف النتائج</button></form><% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
 <button type="button" class="secondary" onclick="shareQR(this)" data-token="<%= q.token %>" data-id="qr<%= i %>">مشاركة واتساب</button>
 <form method="post" action="/admin/token-sent">
 <input type="hidden" name="token" value="<%= q.token %>">
@@ -14,6 +14,8 @@
 const playerCount = document.getElementById('playerCount');
 const playerFields = document.getElementById('playerFields');
 const playerNames = document.getElementById('playerNames');
+
+const initialNames = <%- JSON.stringify(players.map(p => p.name)).replace(/</g, '\\u003c') %>;
 
 function renderPlayerFields() {
   const count = Number(playerCount.value);
@@ -30,7 +32,7 @@ function renderPlayerFields() {
     input.maxLength = 60;
     input.placeholder = 'اكتب اسم اللاعب ' + (i + 1);
     input.required = true;
-    input.value = oldNames[i] || '';
+    input.value = oldNames[i] || initialNames[i] || '';
     box.append(label, input);
     playerFields.appendChild(box);
   }
