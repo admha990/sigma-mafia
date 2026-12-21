@@ -8,7 +8,7 @@
 </head>
 <body>
 <main class="wrap">
-<img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo">
+<a class="sigma-home-link" href="/admin" aria-label="الصفحة الرئيسية"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo"></a>
 <h2>طلبات تسجيل المشرفين</h2>
 
 <% if(admins.length === 0){ %>
@@ -33,5 +33,80 @@
 
 <p><a href="/admin">العودة إلى لوحة الإدارة</a></p>
 </main>
+
+<div class="sigma-page-navigation">
+  <button type="button" class="secondary" id="sigmaBack">رجوع</button>
+  <button type="button" class="secondary" id="sigmaNext" hidden>التالي</button>
+</div>
+<script>
+(function () {
+  const KEY = 'sigmaInternalNavigation';
+  const back = document.getElementById('sigmaBack');
+  const next = document.getElementById('sigmaNext');
+  if (!back || !next) return;
+
+  function path() {
+    return location.pathname + location.search + location.hash;
+  }
+
+  function read() {
+    try {
+      return JSON.parse(sessionStorage.getItem(KEY)) || { entries: [], index: -1 };
+    } catch (e) {
+      return { entries: [], index: -1 };
+    }
+  }
+
+  function save(s) {
+    sessionStorage.setItem(KEY, JSON.stringify(s));
+  }
+
+  function update(s) {
+    back.hidden = s.index <= 0;
+    next.hidden = s.index < 0 || s.index >= s.entries.length - 1;
+  }
+
+  let s = read();
+  const current = path();
+  const existing = s.entries.indexOf(current);
+
+  if (existing >= 0) {
+    s.index = existing;
+  } else {
+    let internal = false;
+    try {
+      internal = document.referrer &&
+        new URL(document.referrer).origin === location.origin;
+    } catch (e) {}
+
+    if (!internal || s.index < 0) {
+      s = { entries: [current], index: 0 };
+    } else {
+      s.entries = s.entries.slice(0, s.index + 1);
+      s.entries.push(current);
+      s.index = s.entries.length - 1;
+    }
+  }
+
+  save(s);
+  update(s);
+
+  back.addEventListener('click', function () {
+    const state = read();
+    if (state.index <= 0) return;
+    state.index--;
+    save(state);
+    location.href = state.entries[state.index];
+  });
+
+  next.addEventListener('click', function () {
+    const state = read();
+    if (state.index >= state.entries.length - 1) return;
+    state.index++;
+    save(state);
+    location.href = state.entries[state.index];
+  });
+})();
+</script>
 </body>
 </html>

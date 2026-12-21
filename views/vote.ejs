@@ -1,1 +1,76 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>التصويت - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"></head><body><main class="wrap narrow"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo"><h1>مين المافيا؟</h1><p>اختَر ثلاثة أسماء فقط. كل رمز يسمح بتصويت واحد.</p><form method="post" id="voteForm" action="/vote/<%= token %>"><label>اسمك</label><input name="voter_name" maxlength="60" placeholder="اكتب اسمك" required><div class="players"><% players.forEach(p=>{ %><label class="player"><input type="checkbox" value="<%= p.id %>"><span><%= p.name %></span></label><% }) %></div><input type="hidden" name="p1"><input type="hidden" name="p2"><input type="hidden" name="p3"><button>تأكيد التصويت</button></form><p class="hint" id="count">اختر 3 أسماء</p></main><script>const checks=[...document.querySelectorAll('.player input')];checks.forEach(c=>c.addEventListener('change',()=>{const chosen=checks.filter(x=>x.checked);if(chosen.length>3){c.checked=false;return;}document.getElementById('count').textContent='تم اختيار '+chosen.length+' من 3';}));document.getElementById('voteForm').addEventListener('submit',e=>{const chosen=checks.filter(x=>x.checked).map(x=>x.value);if(chosen.length!==3){e.preventDefault();alert('اختَر ثلاثة أسماء بالضبط');return;}chosen.forEach((v,i)=>document.querySelector('[name=p'+(i+1)+']').value=v);});</script></body></html>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>التصويت - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"></head><body><main class="wrap narrow"><a class="sigma-home-link" href="/" aria-label="الصفحة الرئيسية"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo"></a><h1>مين المافيا؟</h1><p>اختَر ثلاثة أسماء فقط. كل رمز يسمح بتصويت واحد.</p><form method="post" id="voteForm" action="/vote/<%= token %>"><label>اسمك</label><input name="voter_name" maxlength="60" placeholder="اكتب اسمك" required><div class="players"><% players.forEach(p=>{ %><label class="player"><input type="checkbox" value="<%= p.id %>"><span><%= p.name %></span></label><% }) %></div><input type="hidden" name="p1"><input type="hidden" name="p2"><input type="hidden" name="p3"><button>تأكيد التصويت</button></form><p class="hint" id="count">اختر 3 أسماء</p></main><script>const checks=[...document.querySelectorAll('.player input')];checks.forEach(c=>c.addEventListener('change',()=>{const chosen=checks.filter(x=>x.checked);if(chosen.length>3){c.checked=false;return;}document.getElementById('count').textContent='تم اختيار '+chosen.length+' من 3';}));document.getElementById('voteForm').addEventListener('submit',e=>{const chosen=checks.filter(x=>x.checked).map(x=>x.value);if(chosen.length!==3){e.preventDefault();alert('اختَر ثلاثة أسماء بالضبط');return;}chosen.forEach((v,i)=>document.querySelector('[name=p'+(i+1)+']').value=v);});</script>
+<div class="sigma-page-navigation">
+  <button type="button" class="secondary" id="sigmaBack">رجوع</button>
+  <button type="button" class="secondary" id="sigmaNext" hidden>التالي</button>
+</div>
+<script>
+(function () {
+  const KEY = 'sigmaInternalNavigation';
+  const back = document.getElementById('sigmaBack');
+  const next = document.getElementById('sigmaNext');
+  if (!back || !next) return;
+
+  function path() {
+    return location.pathname + location.search + location.hash;
+  }
+
+  function read() {
+    try {
+      return JSON.parse(sessionStorage.getItem(KEY)) || { entries: [], index: -1 };
+    } catch (e) {
+      return { entries: [], index: -1 };
+    }
+  }
+
+  function save(s) {
+    sessionStorage.setItem(KEY, JSON.stringify(s));
+  }
+
+  function update(s) {
+    back.hidden = s.index <= 0;
+    next.hidden = s.index < 0 || s.index >= s.entries.length - 1;
+  }
+
+  let s = read();
+  const current = path();
+  const existing = s.entries.indexOf(current);
+
+  if (existing >= 0) {
+    s.index = existing;
+  } else {
+    let internal = false;
+    try {
+      internal = document.referrer &&
+        new URL(document.referrer).origin === location.origin;
+    } catch (e) {}
+
+    if (!internal || s.index < 0) {
+      s = { entries: [current], index: 0 };
+    } else {
+      s.entries = s.entries.slice(0, s.index + 1);
+      s.entries.push(current);
+      s.index = s.entries.length - 1;
+    }
+  }
+
+  save(s);
+  update(s);
+
+  back.addEventListener('click', function () {
+    const state = read();
+    if (state.index <= 0) return;
+    state.index--;
+    save(state);
+    location.href = state.entries[state.index];
+  });
+
+  next.addEventListener('click', function () {
+    const state = read();
+    if (state.index >= state.entries.length - 1) return;
+    state.index++;
+    save(state);
+    location.href = state.entries[state.index];
+  });
+})();
+</script>
+</body></html>
