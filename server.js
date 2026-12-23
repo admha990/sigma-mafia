@@ -1131,13 +1131,13 @@ app.post('/admin/reveal', admin, async (req, res) => {
   const r = await currentRound(req.admin);
   if (!r || r.status !== 'closed') return res.redirect('/admin/voting');
 
-  const positions = String(req.body.mafiaText || '')
-    .split(',').map(x => Number(x.trim()) - 1);
+  const selectedIds = [].concat(req.body.mafiaIds || [])
+    .map(x => Number(x));
 
-  if (positions.length !== 3 ||
-      new Set(positions).size !== 3 ||
-      positions.some(x => !Number.isInteger(x) || x < 0)) {
-    return res.status(400).send('أدخل ثلاثة أرقام مختلفة ضمن عدد اللاعبين.');
+  if (selectedIds.length !== 3 ||
+      new Set(selectedIds).size !== 3 ||
+      selectedIds.some(x => !Number.isInteger(x) || x <= 0)) {
+    return res.status(400).send('اختَر ثلاثة لاعبين مختلفين من القائمة.');
   }
 
   const client = await pool.connect();
@@ -1149,11 +1149,12 @@ app.post('/admin/reveal', admin, async (req, res) => {
       [r.id]
     );
 
-    if (p.rows.length < 8 || p.rows.length > 16 || positions.some(x => x >= p.rows.length)) {
-      throw new Error('عدد اللاعبين يجب أن يكون من 8 إلى 16، ومواقع المافيا ضمن العدد.');
+    if (p.rows.length < 8 || p.rows.length > 16 ||
+        selectedIds.some(id => !p.rows.some(player => player.id === id))) {
+      throw new Error('اختيارات المافيا غير صحيحة.');
     }
 
-    const mafiaIds = positions.map(i => p.rows[i].id);
+    const mafiaIds = selectedIds;
 
     await client.query(
       'UPDATE players SET is_mafia=0 WHERE round_id=$1',

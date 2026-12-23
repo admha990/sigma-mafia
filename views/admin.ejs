@@ -36,7 +36,22 @@
   </form>
 </section>
 <% } %>
-<% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %><form method="post" action="/admin/reveal"><label>أرقام مواقع المافيا الثلاثة (1 إلى <%= players.length %>)</label><input name="mafiaText" placeholder="مثلاً: 1, 5, 9" required><div class="hint">أدخل ثلاثة أرقام مختلفة حسب ترتيب أسماء اللاعبين.</div><button>تأكيد المافيا وكشف النتائج</button></form><% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
+<% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %>
+<form method="post" action="/admin/reveal" id="mafiaSelectionForm">
+  <label>اختَر أسماء لاعبي المافيا الثلاثة</label>
+  <div class="hint">اضغط على أسماء ثلاثة لاعبين. اضغط مرة ثانية على الاسم لإلغاء اختياره.</div>
+  <div class="mafia-player-grid">
+    <% players.forEach(player => { %>
+      <label class="mafia-player-option">
+        <input type="checkbox" name="mafiaIds" value="<%= player.id %>">
+        <span><%= player.name %></span>
+      </label>
+    <% }) %>
+  </div>
+  <p id="mafiaSelectionCount" class="hint">تم اختيار 0 من 3</p>
+  <button type="submit" id="mafiaRevealButton" disabled>تأكيد المافيا وكشف النتائج</button>
+</form>
+<% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
 <button type="button" class="secondary" onclick="shareQR(this)" data-token="<%= q.token %>" data-id="qr<%= i %>">مشاركة واتساب</button>
 <form method="post" action="/admin/token-sent">
 <input type="hidden" name="token" value="<%= q.token %>">
