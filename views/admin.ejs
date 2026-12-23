@@ -12,6 +12,8 @@
 <h2>لوحة الإدارة</h2><section class="panel"><h3>إنشاء جولة جديدة</h3><form method="post" action="/admin/round"><label>عدد اللاعبين</label>
 <select id="playerCount" required>
 <option value="8" <%= players.length === 8 ? 'selected' : (!players.length && 8 === 14 ? 'selected' : '') %>>8 لاعبين</option><option value="9" <%= players.length === 9 ? 'selected' : (!players.length && 9 === 14 ? 'selected' : '') %>>9 لاعبين</option><option value="10" <%= players.length === 10 ? 'selected' : (!players.length && 10 === 14 ? 'selected' : '') %>>10 لاعبين</option><option value="11" <%= players.length === 11 ? 'selected' : (!players.length && 11 === 14 ? 'selected' : '') %>>11 لاعبين</option><option value="12" <%= players.length === 12 ? 'selected' : (!players.length && 12 === 14 ? 'selected' : '') %>>12 لاعبين</option><option value="13" <%= players.length === 13 ? 'selected' : (!players.length && 13 === 14 ? 'selected' : '') %>>13 لاعبين</option><option value="14" <%= players.length === 14 ? 'selected' : (!players.length && 14 === 14 ? 'selected' : '') %>>14 لاعبين</option>
+<option value="15" <%= players.length === 15 ? 'selected' : '' %>>15 لاعباً</option>
+<option value="16" <%= players.length === 16 ? 'selected' : '' %>>16 لاعباً</option>
 </select>
 <div id="playerFields" class="player-fields"></div>
 <textarea name="names" id="playerNames" hidden></textarea><label>عدد رموز QR</label><input type="number" name="tokenCount" value="500" min="1" max="5000"><button type="submit">إنشاء الجولة وتوليد الرموز</button></form></section>

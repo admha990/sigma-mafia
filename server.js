@@ -918,10 +918,10 @@ app.post('/admin/round', admin, async (req, res) => {
     1, Math.min(5000, Number(req.body.tokenCount) || 500)
   );
 
-  if (names.length < 8 || names.length > 14 ||
+  if (names.length < 8 || names.length > 16 ||
       new Set(names.map(x => x.toLowerCase())).size !== names.length) {
     return res.status(400).send(
-      'يجب إدخال 8 إلى 14 اسماً مختلفاً. ارجع للوحة الإدارة.'
+      'يجب إدخال 8 إلى 16 اسماً مختلفاً. ارجع للوحة الإدارة.'
     );
   }
 
@@ -1000,8 +1000,8 @@ app.post('/admin/reveal', admin, async (req, res) => {
       [r.id]
     );
 
-    if (p.rows.length < 8 || p.rows.length > 14 || positions.some(x => x >= p.rows.length)) {
-      throw new Error('عدد اللاعبين يجب أن يكون من 8 إلى 14، ومواقع المافيا ضمن العدد.');
+    if (p.rows.length < 8 || p.rows.length > 16 || positions.some(x => x >= p.rows.length)) {
+      throw new Error('عدد اللاعبين يجب أن يكون من 8 إلى 16، ومواقع المافيا ضمن العدد.');
     }
 
     const mafiaIds = positions.map(i => p.rows[i].id);
