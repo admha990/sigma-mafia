@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مخزون ألعاب مافيا - SIGMA</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.stock-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.stock-game{border:1px solid #b8943e;border-radius:12px;padding:14px;margin:12px 0}
+.stock-game p{margin:6px 0}
+.stock-select{width:100%;padding:12px;margin:6px 0 14px;border-radius:8px}
+.stock-ready{color:#159447;font-weight:bold}
+.stock-used{color:#c33;font-weight:bold}
+@media(max-width:520px){.stock-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+<a class="sigma-home-link" href="/admin"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA"></a>
+<a class="button secondary" href="/admin">رجوع</a>
+</header>
+
+<h2>📦 مخزون ألعاب مافيا جاهزة</h2>
+<section class="panel">
+<h3>إنشاء دفعة جديدة — 4 ألعاب</h3>
+<p class="hint">حدد عدد اللاعبين لكل لعبة. كل لعبة لها أكواد مستقلة وغرفة مستقلة.</p>
+<form method="post" action="/admin/mafia/stock/create">
+<div class="stock-grid">
+<% for(let i=1;i<=4;i++){ %>
+<div>
+<label for="playerCount<%= i %>">عدد لاعبي اللعبة <%= i %></label>
+<select class="stock-select" id="playerCount<%= i %>" name="playerCount<%= i %>" required>
+<% for(let n=10;n<=15;n++){ %>
+<option value="<%= n %>" <%= n===10?'selected':'' %>><%= n %> لاعب</option>
+<% } %>
+</select>
+</div>
+<% } %>
+</div>
+<label style="display:flex;gap:8px;align-items:center;margin:12px 0">
+<input type="checkbox" name="reserve" value="yes">
+إضافة مافيا الاحتياط إلى الألعاب الأربع
+</label>
+<button type="submit" onclick="return confirm('إنشاء أربع ألعاب جديدة بأكواد مستقلة؟')">إنشاء 4 ألعاب جاهزة</button>
+</form>
+</section>
+
+<section class="panel">
+<h3>الألعاب الموجودة في المخزون</h3>
+<% if(!games.length){ %>
+<p>لا توجد ألعاب جاهزة حالياً. أنشئ أول دفعة من الأعلى.</p>
+<% } %>
+<% games.forEach(game=>{ %>
+<div class="stock-game">
+<h3>🎭 اللعبة رقم #<%= game.game_id %></h3>
+<p>عدد اللاعبين: <strong><%= game.player_count %></strong></p>
+<p>عدد المافيا: <strong><%= game.mafia_count %></strong></p>
+<p>الحالة:
+<% if(game.stock_status==='ready'){ %>
+<span class="stock-ready">جاهزة — الأكواد فعّالة</span>
+<% }else{ %>
+<span class="stock-used">مستخدمة — مشطوبة</span>
+<% } %>
+</p>
+<a class="button" href="/admin/mafia/stock/<%= game.game_id %>/print" target="_blank">🖨️ طباعة أكواد اللعبة والغرفة</a>
+</div>
+<% }) %>
+</section>
+</main>
+</body>
+</html>

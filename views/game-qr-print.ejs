@@ -42,7 +42,7 @@ body{margin:0;padding:16px;background:#eee;color:#111;font-family:Arial,sans-ser
 <img src="<%= card.qr %>" alt="QR">
 <div class="info">
 <div class="brand">SIGMA MAFIA</div>
-<div class="number">المقعد رقم <%= card.number %></div>
+<div class="number"><%= card.number === 'الغرفة' ? 'QR الغرفة' : 'المقعد رقم ' + card.number %></div>
 <div class="token"><%= card.token %></div>
 </div>
 </div>

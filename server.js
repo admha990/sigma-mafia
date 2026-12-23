@@ -160,6 +160,23 @@ async function initDB() {
       UNIQUE(game_id, player_number)
     );
   `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS mafia_game_stock (
+      game_id INTEGER PRIMARY KEY REFERENCES mafia_games(id) ON DELETE CASCADE,
+      owner_id INTEGER NOT NULL REFERENCES admins(id),
+      batch_code TEXT NOT NULL,
+      stock_status TEXT NOT NULL DEFAULT 'ready'
+        CHECK (stock_status IN ('ready', 'used')),
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS mafia_game_stock_owner_idx
+      ON mafia_game_stock(owner_id, stock_status);
+    CREATE INDEX IF NOT EXISTS mafia_game_stock_batch_idx
+      ON mafia_game_stock(batch_code);
+  `);
+
   await pool.query("ALTER TABLE mafia_games ADD COLUMN IF NOT EXISTS room_token TEXT");
   await pool.query("ALTER TABLE mafia_game_players ADD COLUMN IF NOT EXISTS player_name TEXT");
   await pool.query("ALTER TABLE mafia_game_players ADD COLUMN IF NOT EXISTS drawn_at TIMESTAMP");
@@ -499,6 +516,133 @@ async function syncMafiaTimer(client, game) {
   );
   return updated.rows[0] || game;
 }
+
+
+app.get('/admin/mafia/stock', admin, async (req, res, next) => {
+  try {
+    const result = await pool.query(`
+      SELECT s.game_id, s.batch_code, s.stock_status, s.used_at,
+             s.created_at, g.player_count, g.mafia_count, g.room_token
+      FROM mafia_game_stock s
+      JOIN mafia_games g ON g.id=s.game_id
+      WHERE s.owner_id=$1
+      ORDER BY s.created_at DESC, s.game_id DESC
+    `, [req.admin.id]);
+
+    res.render('mafia-stock', { games: result.rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/admin/mafia/stock/create', admin, async (req, res, next) => {
+  const counts = [1, 2, 3, 4].map(i => Number(req.body['playerCount' + i]));
+  if (counts.some(n => !Number.isInteger(n) || n < 10 || n > 15)) {
+    return res.status(400).send('اختر عدد اللاعبين لكل لعبة بين 10 و15.');
+  }
+
+  const reserveSelected = req.body.reserve === 'yes';
+  const mafiaCount = reserveSelected ? 4 : 3;
+  const mandatoryRoles = [
+    'mafia_boss', 'mafia_sniper', 'mafia_silencer',
+    'righteous_boss', 'doctor', 'righteous_child'
+  ];
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const batchCode = crypto.randomBytes(12).toString('hex');
+
+    for (const playerCount of counts) {
+      const roles = [...mandatoryRoles];
+      if (reserveSelected) roles.push('mafia_reserve');
+      while (roles.length < playerCount) roles.push('citizen');
+
+      for (let i = roles.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(i + 1);
+        [roles[i], roles[j]] = [roles[j], roles[i]];
+      }
+
+      const roomToken = crypto.randomBytes(24).toString('hex');
+      const created = await client.query(
+        `INSERT INTO mafia_games(owner_id,player_count,mafia_count,room_token)
+         VALUES($1,$2,$3,$4) RETURNING id`,
+        [req.admin.id, playerCount, mafiaCount, roomToken]
+      );
+      const gameId = created.rows[0].id;
+
+      await client.query(
+        `INSERT INTO mafia_game_stock(game_id,owner_id,batch_code)
+         VALUES($1,$2,$3)`,
+        [gameId, req.admin.id, batchCode]
+      );
+
+      for (let i = 0; i < playerCount; i++) {
+        const token = crypto.randomBytes(24).toString('hex');
+        await client.query(
+          `INSERT INTO mafia_game_players(game_id,player_number,token,role_key)
+           VALUES($1,$2,$3,$4)`,
+          [gameId, i + 1, token, roles[i]]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.redirect('/admin/mafia/stock');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/admin/mafia/stock/:gameId/print', admin, async (req, res, next) => {
+  try {
+    const gameResult = await pool.query(`
+      SELECT g.* FROM mafia_games g
+      JOIN mafia_game_stock s ON s.game_id=g.id
+      WHERE g.id=$1 AND s.owner_id=$2
+    `, [req.params.gameId, req.admin.id]);
+
+    const game = gameResult.rows[0];
+    if (!game) return res.status(404).send('اللعبة غير موجودة في مخزونك.');
+
+    const players = await pool.query(
+      'SELECT player_number, token FROM mafia_game_players WHERE game_id=$1 ORDER BY player_number',
+      [game.id]
+    );
+
+    const base = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const cards = [{
+      number: 'الغرفة',
+      token: 'سحب الأدوار الجماعي',
+      qr: await QRCode.toDataURL(`${base}/mafia-room/${game.room_token}`, { width: 180, margin: 1 })
+    }];
+
+    for (const player of players.rows) {
+      cards.push({
+        number: player.player_number,
+        token: player.token,
+        qr: await QRCode.toDataURL(`${base}/mafia/${player.token}`, { width: 180, margin: 1 })
+      });
+    }
+
+    const pages = [];
+    for (let i = 0; i < cards.length; i += 30) {
+      pages.push(cards.slice(i, i + 30));
+    }
+
+    res.render('game-qr-print', {
+      title: 'بطاقات لعبة المافيا الجاهزة',
+      subtitle: `اللعبة رقم #${game.id} — تشمل رمز الغرفة`,
+      total: cards.length,
+      pages
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
 app.get('/admin/mafia', admin, async (req, res, next) => {
   try {
@@ -2207,6 +2351,13 @@ app.get('/mafia-room/:roomToken', async (req, res, next) => {
       return res.status(400).send('هذه اللعبة مغلقة.');
     }
 
+    await pool.query(
+      `UPDATE mafia_game_stock
+       SET stock_status='used', used_at=COALESCE(used_at,CURRENT_TIMESTAMP)
+       WHERE game_id=$1 AND stock_status='ready'`,
+      [result.rows[0].id]
+    );
+
     res.set('Cache-Control', 'no-store');
     res.render('mafia-room', { roomToken, error: null });
   } catch (error) {
@@ -2241,6 +2392,13 @@ app.post('/mafia-room/:roomToken/draw', async (req, res, next) => {
     }
 
     const gameId = gameResult.rows[0].id;
+
+    await client.query(
+      `UPDATE mafia_game_stock
+       SET stock_status='used', used_at=COALESCE(used_at,CURRENT_TIMESTAMP)
+       WHERE game_id=$1 AND stock_status='ready'`,
+      [gameId]
+    );
     const draws = req.session.mafiaGroupDraws || {};
     const savedToken = draws[roomToken];
 
@@ -2321,13 +2479,20 @@ app.get('/mafia/:token', async (req, res, next) => {
     }
 
     const result = await pool.query(
-      'SELECT p.role_key FROM mafia_game_players p JOIN mafia_games g ON g.id=p.game_id WHERE p.token=$1',
+      'SELECT p.role_key, g.id AS game_id FROM mafia_game_players p JOIN mafia_games g ON g.id=p.game_id WHERE p.token=$1',
       [token]
     );
 
     if (!result.rows.length) {
       return res.status(404).send('هذا الرمز غير موجود.');
     }
+
+    await pool.query(
+      `UPDATE mafia_game_stock
+       SET stock_status='used', used_at=COALESCE(used_at,CURRENT_TIMESTAMP)
+       WHERE game_id=$1 AND stock_status='ready'`,
+      [result.rows[0].game_id]
+    );
 
     const roleKey = result.rows[0].role_key;
     const roleName = mafiaRoleNames[roleKey];
