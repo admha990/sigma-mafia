@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIGMA MAFIA - QR Cards</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 16px;
+  background: #eee;
+  color: #111;
+  font-family: Arial, sans-serif;
+}
+.toolbar {
+  max-width: 900px;
+  margin: 0 auto 16px;
+  padding: 14px;
+  background: white;
+  text-align: center;
+  border-radius: 8px;
+}
+.toolbar button {
+  padding: 12px 24px;
+  background: #171717;
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  font-size: 16px;
+}
+.page {
+  width: 200mm;
+  height: 287mm;
+  margin: 0 auto 20px;
+  padding: 0;
+  background: white;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(10, 1fr);
+}
+.card {
+  min-width: 0;
+  min-height: 0;
+  border: 1px dashed #777;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2mm;
+  padding: 1mm;
+  overflow: hidden;
+  text-align: center;
+}
+.card img {
+  width: 21mm;
+  height: 21mm;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.info {
+  min-width: 0;
+  overflow: hidden;
+}
+.brand {
+  font-size: 8pt;
+  font-weight: bold;
+  margin-bottom: 2mm;
+  direction: ltr;
+}
+.number {
+  font-size: 7pt;
+  margin-bottom: 1mm;
+}
+.token {
+  font-family: monospace;
+  font-size: 6pt;
+  font-weight: bold;
+  direction: ltr;
+  overflow-wrap: anywhere;
+}
+@page {
+  size: A4 portrait;
+  margin: 5mm;
+}
+@media print {
+  body { padding: 0; margin: 0; background: white; }
+  .toolbar { display: none; }
+  .page {
+    width: 200mm;
+    height: 287mm;
+    margin: 0;
+    break-after: page;
+    page-break-after: always;
+  }
+  .page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h2>SIGMA MAFIA - بطاقات التصويت</h2>
+  <p>الجولة رقم <%= roundId %> — الدفعة رقم <%= batchId %></p>
+  <p>عدد الأكواد: <%= total %> — كل صفحة تحتوي حتى 30 بطاقة.</p>
+  <p>لأفضل نتيجة اختر ورق A4 وحجم الطباعة 100% أو Actual Size.</p>
+  <button onclick="window.print()">طباعة البطاقات</button>
+</div>
+
+<% pages.forEach((page, pageIndex) => { %>
+  <section class="page">
+    <% page.forEach(card => { %>
+      <div class="card">
+        <img src="<%= card.qr %>" alt="QR">
+        <div class="info">
+          <div class="brand">SIGMA MAFIA</div>
+          <div class="number">بطاقة رقم <%= card.number %></div>
+          <div class="token"><%= card.token %></div>
+        </div>
+      </div>
+    <% }); %>
+  </section>
+<% }); %>
+
+</body>
+</html>

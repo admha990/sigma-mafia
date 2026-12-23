@@ -17,7 +17,26 @@
 </select>
 <div id="playerFields" class="player-fields"></div>
 <textarea name="names" id="playerNames" hidden></textarea><label>عدد رموز QR</label><input type="number" name="tokenCount" value="500" min="1" max="5000"><button type="submit">إنشاء الجولة وتوليد الرموز</button></form></section>
-<% if(round){ %><section class="panel"><h3>الجولة الحالية #<%= round.id %></h3><p>الحالة: <strong><%= round.status==='open'?'التصويت مفتوح':round.status==='closed'?'مغلق':'تم كشف النتائج' %></strong></p><p>اللاعبون: <%= players.length %> — الرموز: <%= tokens.length %> — التصويتات: <%= stats.total %></p><% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %><form method="post" action="/admin/reveal"><label>أرقام مواقع المافيا الثلاثة (1 إلى <%= players.length %>)</label><input name="mafiaText" placeholder="مثلاً: 1, 5, 9" required><div class="hint">أدخل ثلاثة أرقام مختلفة حسب ترتيب أسماء اللاعبين.</div><button>تأكيد المافيا وكشف النتائج</button></form><% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
+<% if(round){ %><section class="panel"><h3>الجولة الحالية #<%= round.id %></h3><p>الحالة: <strong><%= round.status==='open'?'التصويت مفتوح':round.status==='closed'?'مغلق':'تم كشف النتائج' %></strong></p><p>اللاعبون: <%= players.length %> — الرموز: <%= tokens.length %> — التصويتات: <%= stats.total %></p>
+
+<% if(round.status==='open'){ %>
+<section class="panel">
+  <h3>إنشاء دفعة أكواد QR للطباعة</h3>
+  <p class="hint">كل مرة تنشئ فيها دفعة تحصل على أكواد جديدة ومستقلة.</p>
+  <form method="post" action="/admin/voting/batches">
+    <label for="batchCount">عدد الأكواد</label>
+    <select name="count" id="batchCount" required>
+      <option value="10">10 أكواد</option>
+      <option value="20">20 كوداً</option>
+      <option value="30" selected>30 كوداً</option>
+      <option value="50">50 كوداً</option>
+      <option value="100">100 كود</option>
+    </select>
+    <button type="submit">إنشاء دفعة جديدة وفتح طباعة A4</button>
+  </form>
+</section>
+<% } %>
+<% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %><form method="post" action="/admin/reveal"><label>أرقام مواقع المافيا الثلاثة (1 إلى <%= players.length %>)</label><input name="mafiaText" placeholder="مثلاً: 1, 5, 9" required><div class="hint">أدخل ثلاثة أرقام مختلفة حسب ترتيب أسماء اللاعبين.</div><button>تأكيد المافيا وكشف النتائج</button></form><% } %><a class="button secondary" href="/results">عرض النتائج</a><h3>رموز QR</h3><div class="qrgrid"><% qr.forEach((q,i)=>{ %><div class="qr"><div id="qr<%= i %>"></div><small><%= q.used?'مستخدم':'غير مستخدم' %></small><button type="button" class="secondary" onclick="window.print()">طباعة</button>
 <button type="button" class="secondary" onclick="shareQR(this)" data-token="<%= q.token %>" data-id="qr<%= i %>">مشاركة واتساب</button>
 <form method="post" action="/admin/token-sent">
 <input type="hidden" name="token" value="<%= q.token %>">

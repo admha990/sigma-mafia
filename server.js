@@ -125,6 +125,20 @@ async function initDB() {
   await pool.query("ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_name TEXT NOT NULL DEFAULT ''");
   await pool.query('ALTER TABLE tokens ADD COLUMN IF NOT EXISTS sent INTEGER NOT NULL DEFAULT 0');
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS voting_token_batches (
+      id SERIAL PRIMARY KEY,
+      round_id INTEGER NOT NULL REFERENCES rounds(id),
+      owner_id INTEGER NOT NULL REFERENCES admins(id),
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await pool.query(
+    'ALTER TABLE tokens ADD COLUMN IF NOT EXISTS batch_id INTEGER REFERENCES voting_token_batches(id)'
+  );
+
+
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS mafia_games (
@@ -908,6 +922,104 @@ app.post('/admin/token-sent', admin, async (req, res) => {
   }
   res.redirect('/admin/voting');
 });
+
+
+app.post('/admin/voting/batches', admin, async (req, res, next) => {
+  const client = await pool.connect();
+
+  try {
+    const r = await currentRound(req.admin);
+    const count = Number(req.body.count);
+    const allowed = [10, 20, 30, 50, 100];
+
+    if (!r || r.status !== 'open' || !allowed.includes(count)) {
+      return res.status(400).send('الجولة مغلقة أو عدد الأكواد غير صحيح.');
+    }
+
+    await client.query('BEGIN');
+
+    const batch = await client.query(
+      'INSERT INTO voting_token_batches(round_id, owner_id) VALUES($1, $2) RETURNING id',
+      [r.id, req.admin.id]
+    );
+
+    const batchId = batch.rows[0].id;
+    const values = Array.from(
+      { length: count },
+      () => crypto.randomBytes(12).toString('hex')
+    );
+
+    await client.query(
+      'INSERT INTO tokens(round_id, token, batch_id) SELECT $1, u.token, $3 FROM unnest($2::text[]) AS u(token)',
+      [r.id, values, batchId]
+    );
+
+    await client.query('COMMIT');
+    return res.redirect('/admin/voting/print/' + batchId);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/admin/voting/print/:batchId', admin, async (req, res, next) => {
+  try {
+    const batchId = Number(req.params.batchId);
+
+    if (!Number.isInteger(batchId) || batchId < 1) {
+      return res.status(404).send('الدفعة غير موجودة.');
+    }
+
+    const params = [batchId];
+    let ownerFilter = '';
+
+    if (req.admin.role !== 'super') {
+      params.push(req.admin.id);
+      ownerFilter = ' AND b.owner_id=$2';
+    }
+
+    const result = await pool.query(`
+      SELECT b.id AS batch_id, b.round_id, t.token
+      FROM voting_token_batches b
+      JOIN tokens t ON t.batch_id=b.id
+      WHERE b.id=$1 ${ownerFilter}
+      ORDER BY t.id
+    `, params);
+
+    if (!result.rows.length) {
+      return res.status(404).send('الدفعة غير موجودة أو لا تحتوي على أكواد.');
+    }
+
+    const base = (process.env.BASE_URL ||
+      `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+
+    const cards = await Promise.all(result.rows.map(async (t, i) => ({
+      number: i + 1,
+      token: t.token,
+      qr: await QRCode.toDataURL(
+        `${base}/vote/${t.token}`,
+        { width: 300, margin: 2, errorCorrectionLevel: 'M' }
+      )
+    })));
+
+    const pages = [];
+    for (let i = 0; i < cards.length; i += 30) {
+      pages.push(cards.slice(i, i + 30));
+    }
+
+    res.render('voting-print', {
+      pages,
+      batchId,
+      roundId: result.rows[0].round_id,
+      total: cards.length
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 
 app.post('/admin/round', admin, async (req, res) => {
   const names = (req.body.names || '').split('\n')
