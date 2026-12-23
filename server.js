@@ -1117,17 +1117,28 @@ app.post('/admin/round', admin, async (req, res) => {
   }
 });
 
-app.post('/admin/close', admin, async (req, res) => {
-  const r = await currentRound(req.admin);
-  if (r) {
-    await pool.query(
-      "UPDATE rounds SET status='closed' WHERE id=$1", [r.id]
+app.post('/admin/close', admin, async (req, res, next) => {
+  try {
+    const r = await currentRound(req.admin);
+    if (!r) return res.status(404).send('لا توجد جولة حالية.');
+    if (r.status !== 'open') return res.redirect('/admin/voting');
+
+    const result = await pool.query(
+      "UPDATE rounds SET status='closed' WHERE id=$1 AND status='open' RETURNING id",
+      [r.id]
     );
+
+    if (!result.rowCount) {
+      return res.status(409).send('تعذر إغلاق التصويت. حدّث الصفحة وحاول مرة أخرى.');
+    }
+
+    return res.redirect('/admin/voting');
+  } catch (error) {
+    next(error);
   }
-  res.redirect('/admin/voting');
 });
 
-app.post('/admin/reveal', admin, async (req, res) => {
+app.post('/admin/reveal', admin, async (req, res, next) => {
   const r = await currentRound(req.admin);
   if (!r || r.status !== 'closed') return res.redirect('/admin/voting');
 
@@ -1189,13 +1200,13 @@ app.post('/admin/reveal', admin, async (req, res) => {
 
     await client.query('COMMIT');
   } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
+    await client.query('ROLLBACK').catch(() => {});
+    return next(error);
   } finally {
     client.release();
   }
 
-  res.redirect('/admin/voting');
+  return res.redirect('/results');
 });
 
 

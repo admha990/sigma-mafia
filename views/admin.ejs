@@ -1,4 +1,30 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة الإدارة - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head><body><main class="wrap"><header><a class="sigma-home-link" href="/admin" aria-label="الصفحة الرئيسية"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo"></a><form method="post" action="/admin/logout"><button class="secondary">خروج</button></form></header>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة الإدارة - SIGMA MAFIA</title><link rel="stylesheet" href="/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+.mafia-player-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(115px,1fr));
+  gap:10px;
+  margin:18px 0;
+}
+.mafia-player-option {
+  width:100%;
+  min-height:54px;
+  margin:0;
+  padding:12px 8px;
+  border:1px solid #66502d;
+  border-radius:10px;
+  background:#202020;
+  color:#f5f0e6;
+  font:700 15px Cairo,Arial,sans-serif;
+  cursor:pointer;
+}
+.mafia-player-option.selected {
+  background:#c69b4d;
+  color:#111;
+  border:2px solid #f3d18b;
+}
+</style>
+</head><body><main class="wrap"><header><a class="sigma-home-link" href="/admin" aria-label="الصفحة الرئيسية"><img class="sigma-logo" src="/images/sigma-logo.png" alt="SIGMA MAFIA logo"></a><form method="post" action="/admin/logout"><button class="secondary">خروج</button></form></header>
 <% if (admin && admin.role === 'super') { %>
 <nav class="panel">
   <a class="button secondary" href="/admin/approvals">طلبات المشرفين</a>
@@ -36,16 +62,16 @@
   </form>
 </section>
 <% } %>
-<% if(round.status==='open'){ %><form method="post" action="/admin/close"><button class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %>
+<% if(round.status==='open'){ %><form method="post" action="/admin/close"><button type="submit" class="secondary">إغلاق التصويت</button></form><% } %><% if(round.status==='closed'){ %>
 <form method="post" action="/admin/reveal" id="mafiaSelectionForm">
   <label>اختَر أسماء لاعبي المافيا الثلاثة</label>
   <div class="hint">اضغط على أسماء ثلاثة لاعبين. اضغط مرة ثانية على الاسم لإلغاء اختياره.</div>
   <div class="mafia-player-grid">
     <% players.forEach(player => { %>
-      <label class="mafia-player-option">
-        <input type="checkbox" name="mafiaIds" value="<%= player.id %>">
-        <span><%= player.name %></span>
-      </label>
+      <button type="button" class="mafia-player-option"
+        data-player-id="<%= player.id %>">
+        <%= player.name %>
+      </button>
     <% }) %>
   </div>
   <p id="mafiaSelectionCount" class="hint">تم اختيار 0 من 3</p>
@@ -194,4 +220,65 @@ async function shareQR(button) {
   });
 })();
 </script>
-</body></html>
+
+<script>
+(function () {
+  const form = document.getElementById('mafiaSelectionForm');
+  if (!form) return;
+
+  const cards = [...form.querySelectorAll('.mafia-player-option')];
+  const count = document.getElementById('mafiaSelectionCount');
+  const submit = document.getElementById('mafiaRevealButton');
+  const selected = new Set();
+
+  function update() {
+    form.querySelectorAll('input[name="mafiaIds"]').forEach(x => x.remove());
+
+    cards.forEach(card => {
+      const id = card.dataset.playerId;
+      const active = selected.has(id);
+      card.classList.toggle('selected', active);
+      card.setAttribute('aria-pressed', String(active));
+
+      if (active) {
+        const hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = 'mafiaIds';
+        hidden.value = id;
+        form.appendChild(hidden);
+      }
+    });
+
+    count.textContent = 'تم اختيار ' + selected.size + ' من 3';
+    submit.disabled = selected.size !== 3;
+  }
+
+  cards.forEach(card => {
+    card.addEventListener('click', () => {
+      const id = card.dataset.playerId;
+
+      if (selected.has(id)) {
+        selected.delete(id);
+      } else {
+        if (selected.size >= 3) {
+          count.textContent = 'اختر ثلاثة لاعبين فقط، أو ألغِ اختيار اسم أولاً.';
+          return;
+        }
+        selected.add(id);
+      }
+
+      update();
+    });
+  });
+
+  form.addEventListener('submit', event => {
+    if (selected.size !== 3) {
+      event.preventDefault();
+      count.textContent = 'يجب اختيار ثلاثة لاعبين بالضبط.';
+    }
+  });
+
+  update();
+})();
+</script>
+\n</body></html>
