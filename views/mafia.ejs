@@ -120,6 +120,7 @@
 <p>عدد اللاعبين: <%= game.player_count %></p>
 <p>عدد المافيا: <%= game.mafia_count %></p>
 <p>الحالة: <%= game.status === 'open' ? 'جاهزة' : game.status %></p>
+<a class="button secondary" href="/admin/mafia/print" target="_blank">🖨️ طباعة أكواد جميع المقاعد A4</a>
 <p class="hint">هذه الرموز لا تعرض الأدوار. كل لاعب يرى دوره عند مسح رمزه الخاص.</p>
 
 <h3>🎭 QR الغرفة — سحب الكروت الجماعي</h3>

@@ -524,6 +524,43 @@ app.get('/admin/mafia', admin, async (req, res, next) => {
   }
 });
 
+
+app.get('/admin/mafia/print', admin, async (req, res, next) => {
+  try {
+    const gameResult = req.admin.role === 'super'
+      ? await pool.query('SELECT * FROM mafia_games ORDER BY id DESC LIMIT 1')
+      : await pool.query('SELECT * FROM mafia_games WHERE owner_id=$1 ORDER BY id DESC LIMIT 1', [req.admin.id]);
+
+    const game = gameResult.rows[0];
+    if (!game) return res.status(404).send('لا توجد لعبة مافيا.');
+
+    const players = await pool.query(
+      'SELECT player_number, token FROM mafia_game_players WHERE game_id=$1 ORDER BY player_number',
+      [game.id]
+    );
+
+    const base = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const cards = await Promise.all(players.rows.map(async player => {
+      const url = `${base}/mafia/${player.token}`;
+      return {
+        number: player.player_number,
+        token: player.token,
+        qr: await QRCode.toDataURL(url, { width: 180, margin: 1 })
+      };
+    }));
+
+    const pages = [];
+    for (let i = 0; i < cards.length; i += 30) pages.push(cards.slice(i, i + 30));
+
+    res.render('game-qr-print', {
+      title: 'بطاقات لعبة المافيا',
+      subtitle: `اللعبة رقم #${game.id}`,
+      total: cards.length,
+      pages
+    });
+  } catch (error) { next(error); }
+});
+
 app.post('/admin/mafia/create', admin, async (req, res, next) => {
   const playerCount = Number(req.body.playerCount);
   const reserveSelected = [].concat(req.body.roleKeys || []).includes('mafia_reserve');
@@ -1267,6 +1304,47 @@ app.get('/admin/pes21', admin, async (req, res, next) => {
     }
 
     res.render('pes21', { tournament, qr, registeredCount, groups, groupMatches, knockoutMatches, admin: req.admin });
+  } catch (error) { next(error); }
+});
+
+
+app.get('/admin/pes21/:id/print', admin, async (req, res, next) => {
+  try {
+    const tournamentResult = req.admin.role === 'super'
+      ? await pool.query('SELECT * FROM pes_tournaments WHERE id=$1', [req.params.id])
+      : await pool.query('SELECT * FROM pes_tournaments WHERE id=$1 AND owner_id=$2', [req.params.id, req.admin.id]);
+
+    const tournament = tournamentResult.rows[0];
+    if (!tournament) return res.status(404).send('البطولة غير موجودة أو لا تملك صلاحية عرضها.');
+
+    const players = await pool.query(
+      `SELECT p.player_number, q.token
+       FROM pes_players p
+       JOIN pes_qr_tokens q ON q.player_id=p.id
+       WHERE p.tournament_id=$1
+       ORDER BY p.player_number`,
+      [tournament.id]
+    );
+
+    const base = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const cards = await Promise.all(players.rows.map(async player => {
+      const url = `${base}/pes21/register/${player.token}`;
+      return {
+        number: player.player_number,
+        token: player.token,
+        qr: await QRCode.toDataURL(url, { width: 180, margin: 1 })
+      };
+    }));
+
+    const pages = [];
+    for (let i = 0; i < cards.length; i += 30) pages.push(cards.slice(i, i + 30));
+
+    res.render('game-qr-print', {
+      title: 'بطاقات التسجيل في بيس 21',
+      subtitle: `${tournament.title} — البطولة رقم #${tournament.id}`,
+      total: cards.length,
+      pages
+    });
   } catch (error) { next(error); }
 });
 
